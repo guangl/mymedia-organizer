@@ -372,3 +372,79 @@ impl<T: BitAnd<Output = T> + BitOr<Output = T>> Automatic<T> {
 pub fn automatic_scope(moving: bool) -> &'static str {
     if moving { "private" } else { "version" }
 }
+
+pub struct Attachment {
+    pub suffix: String,
+    pub stream: String,
+    pub format: &'static str,
+    pub convert_text: bool,
+}
+pub fn attachment(
+    tracks: &[Value],
+    index: usize,
+    id: &str,
+    subtitle: impl Fn(&str) -> Option<(&'static str, &'static str)>,
+) -> Option<Attachment> {
+    let track = tracks.get(index)?;
+    let kind = track["kind"].as_str()?;
+    let codec = track["codec"].as_str()?;
+    let number = tracks[..index].iter().filter(|t| t["kind"] == kind).count();
+    let (prefix, format, ext) = match kind {
+        "audio" => ("a", "matroska", "mka"),
+        "subtitle" => {
+            let (format, ext) = subtitle(codec)?;
+            ("s", format, ext)
+        }
+        _ => return None,
+    };
+    let language = track["language"]
+        .as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 16
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .unwrap_or("und");
+    Some(Attachment {
+        suffix: format!("{language}.{id}-{prefix}{number}.{ext}"),
+        stream: format!("0:{prefix}:{number}"),
+        format,
+        convert_text: format == "srt" && codec != "subrip",
+    })
+}
+pub enum Destination<'a> {
+    Season(u32, &'a str),
+    Planned(&'a Path),
+    Default,
+}
+pub fn destination_plan<'a>(
+    intake: bool,
+    season: &str,
+    episode: &str,
+    path: &'a Path,
+    planned: Option<&'a Path>,
+) -> Result<Destination<'a>> {
+    if intake_series(intake, episode) {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or("文件名无效")?;
+        return Ok(Destination::Season(
+            season.parse().map_err(|_| "季编号无效")?,
+            stem,
+        ));
+    }
+    Ok(planned
+        .map(Destination::Planned)
+        .unwrap_or(Destination::Default))
+}
+pub fn companions(intake: bool, deleting: bool, naming: &str) -> bool {
+    intake || (!deleting && flat(naming))
+}
+pub fn conflict(
+    same: bool,
+    reserved: bool,
+    exists: impl FnOnce() -> std::io::Result<bool>,
+) -> std::io::Result<bool> {
+    Ok(!same && (reserved || exists()?))
+}

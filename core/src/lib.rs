@@ -5,6 +5,7 @@ use std::{
     sync::LazyLock,
 };
 
+pub mod duplicates;
 pub mod identify;
 pub mod naming;
 
@@ -191,3 +192,16 @@ pub fn compare_tracks(files: &mut [Value]) {
         file["warnings"] = json!(warnings);
     }
 }
+
+pub fn scan_notice(status: &str, files: i32, offline: bool) -> Option<(&'static str, String)> {
+    match status {
+        "failed" => Some(("扫描失败", "扫描失败，详情见扫描任务".into())),
+        "completed" if offline => {
+            Some(("部分扫描", format!("已跳过离线目录，已扫描 {files} 个文件")))
+        }
+        "completed" => Some(("扫描完成", format!("扫描完成，共 {files} 个文件"))),
+        _ => None,
+    }
+}
+
+pub const PENDING_INTAKE: &str = "等待入库整理";

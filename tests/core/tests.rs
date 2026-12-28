@@ -373,3 +373,18 @@ fn distinguishes_root_private_moves_and_series_naming() {
     assert_eq!(super::naming::automatic_scope(true), "private");
     assert_eq!(super::naming::automatic_scope(false), "version");
 }
+
+#[test]
+fn sample_comparison_respects_cuts_and_exclusions() {
+    assert!(super::duplicates::sample(false, false, true, false, true));
+    assert!(super::duplicates::sample(false, false, true, true, false));
+    assert!(!super::duplicates::sample(false, true, true, true, true));
+    assert!(!super::duplicates::sample(false, false, false, true, true));
+}
+
+#[test]
+fn attachment_ignores_unsafe_language_components() {
+    let tracks = [json!({"kind":"audio","codec":"aac","language":"../unsafe"})];
+    let audio = super::naming::attachment(&tracks, 0, "id", |_| None).unwrap();
+    assert_eq!(audio.suffix, "und.id-a0.mka");
+}
