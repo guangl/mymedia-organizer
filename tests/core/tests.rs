@@ -388,3 +388,19 @@ fn attachment_ignores_unsafe_language_components() {
     let audio = super::naming::attachment(&tracks, 0, "id", |_| None).unwrap();
     assert_eq!(audio.suffix, "und.id-a0.mka");
 }
+
+#[test]
+fn chinese_work_title_takes_precedence_over_parsed_series_in_flat_libraries() {
+    for kind in ["movie", "series", "anime"] {
+        let mut row = json!({"kind":kind,"naming":"{flat}{title}","library_language":"zh-CN",
+            "episode":if kind=="movie"{""}else{"03"},"title":" 99.9 -刑事专业律师- ","series":"99 9","chinese_title":true});
+        super::naming::prepare_file(&mut row);
+        assert_eq!(row["title"], "99.9 -刑事专业律师-");
+        assert_eq!(row["metadata_title"], true);
+    }
+    let mut row = json!({"kind":"series","naming":"{flat}{title}","library_language":"zh-CN",
+        "episode":"03","title":null,"series":"99.9"});
+    super::naming::prepare_file(&mut row);
+    assert_eq!(row["title"], "99.9");
+    assert_eq!(row["metadata_title"], false);
+}

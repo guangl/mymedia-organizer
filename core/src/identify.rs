@@ -135,10 +135,23 @@ pub fn identify(path: &Path, root: &Path, kind: &str) -> (String, String, String
         year = c[1].into();
         title.truncate(c.get(0).unwrap().start());
     }
-    title = TAG
-        .replace(&title, "")
-        .trim_matches(['.', ' ', '_', '-', '[', ']'])
-        .replace(['.', '_'], " ")
+    let stripped = TAG.replace(&title, "");
+    let clean = stripped.trim_matches(['.', ' ', '_', '-', '[', ']']);
+    // Dots separate release tokens, but a decimal point is part of the title.
+    let bytes = clean.as_bytes();
+    title = clean
+        .char_indices()
+        .map(|(i, ch)| match ch {
+            '.' if i > 0
+                && bytes[i - 1].is_ascii_digit()
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) =>
+            {
+                '.'
+            }
+            '.' | '_' => ' ',
+            _ => ch,
+        })
+        .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");

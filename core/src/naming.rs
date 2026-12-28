@@ -334,6 +334,7 @@ pub fn directory(default: &str, matches: &[(String, bool)]) -> Result<String> {
     component(selected).map(str::to_owned)
 }
 
+pub const AWAIT_TITLE: &str = "等待中文片名";
 pub const FLAT_PREFIX: &str = "{flat}";
 pub const DEFAULT_LIBRARY: &str = "movie";
 pub const PRIVATE: &str = "av";
@@ -345,7 +346,18 @@ pub fn prepare_file(row: &mut Value) {
     if private || row["library_provider"] == PRIVATE {
         row["kind"] = json!(PRIVATE);
     }
-    let prefer_series = flat(row["naming"].as_str().unwrap_or_default())
+    let localized = matches!(row["kind"].as_str(), Some("movie" | "series" | "anime"))
+        && row["library_language"]
+            .as_str()
+            .and_then(|s| s.split('-').next())
+            == Some("zh")
+        && row["chinese_title"] == true;
+    row["metadata_title"] = json!(localized);
+    if localized {
+        row["title"] = json!(row["title"].as_str().unwrap_or_default().trim());
+    }
+    let prefer_series = !localized
+        && flat(row["naming"].as_str().unwrap_or_default())
         && row["episode"] != ""
         && row["series"] != "";
     if prefer_series || row["title"].as_str().is_none_or(str::is_empty) {
