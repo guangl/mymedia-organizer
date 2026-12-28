@@ -1,6 +1,9 @@
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::LazyLock};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::LazyLock,
+};
 
 pub mod naming;
 
@@ -109,14 +112,29 @@ fn recommend(files: &[Value]) -> Option<Value> {
     Some(json!({"id":id,"reason":reason}))
 }
 
+/// Keep identifiers, directory paths and filesystem metadata on the caller.
+pub fn edition_hint(path: &str) -> Option<&str> {
+    EDITION.find(path).map(|label| label.as_str())
+}
+
+/// Return track warnings and the keep recommendation together for each group.
+pub fn compare(groups: &mut [Value]) {
+    for group in groups {
+        assess(group);
+        if let Some(files) = group["files"].as_array_mut() {
+            compare_tracks(files);
+        }
+    }
+}
+
 pub fn assess(group: &mut Value) {
     let exact = group["kind"] == "exact";
     let Some(files) = group["files"].as_array_mut() else {
         return;
     };
     for file in files.iter_mut() {
-        if let Some(label) = file["path"].as_str().and_then(|path| EDITION.find(path)) {
-            file["edition"] = label.as_str().to_lowercase().into();
+        if let Some(label) = file["path"].as_str().and_then(edition_hint) {
+            file["edition"] = label.to_lowercase().into();
         }
     }
     if !exact
@@ -130,3 +148,45 @@ pub fn assess(group: &mut Value) {
 #[cfg(test)]
 #[path = "../../tests/core/tests.rs"]
 mod tests;
+
+// Group-local evidence only. A digest covers the container but not external
+// subtitles. Absence of a label never guarantees that a track is redundant.
+pub fn compare_tracks(files: &mut [Value]) {
+    let inventories: Vec<_> = files
+        .iter()
+        .map(|file| {
+            let info = &file["info"];
+            let mut labels = BTreeSet::new();
+            if let Some(tracks) = info["trackLabels"].as_array() {
+                labels.extend(tracks.iter().filter_map(Value::as_str).map(str::to_owned));
+            }
+            if let Some(lang) = info["sidecar"].as_str() {
+                labels.insert(
+                    match lang {
+                        "yes" => "外挂中文字幕",
+                        "no" => "外挂非中文字幕",
+                        _ => "外挂字幕（语言未知）",
+                    }
+                    .to_owned(),
+                );
+            }
+            labels
+        })
+        .collect();
+    let mut counts = HashMap::new();
+    for label in inventories.iter().flatten() {
+        *counts.entry(label).or_insert(0usize) += 1;
+    }
+    for (file, labels) in files.iter_mut().zip(&inventories) {
+        let mut warnings = Vec::new();
+        if !file["info"]["trackLabels"].is_array() {
+            warnings.push("缺少轨道明细，请先核对原文件".to_owned());
+        }
+        for label in labels {
+            if counts[label] == 1 {
+                warnings.push(format!("本组仅此文件标有{label}"));
+            }
+        }
+        file["warnings"] = json!(warnings);
+    }
+}

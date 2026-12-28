@@ -1,5 +1,5 @@
 """Validate the public guide against the release manifest before deployment."""
-import json
+import re
 import tomllib
 from html.parser import HTMLParser
 from pathlib import Path
@@ -37,12 +37,11 @@ for link in guide.links:
     if link.startswith("#"):
         assert link[1:] in guide.ids, link
     elif not link.startswith("https://"):
-        assert link in ("style.css", "site.js", "openapi.json"), link
-        assert (Path(link) if link == "openapi.json" else Path("docs", link)).is_file()
-if Path("openapi.json").exists():
-    spec = json.loads(Path("openapi.json").read_text())
-    assert "openapi.json" in guide.links and spec["info"]["version"] == version
-    for path, methods in spec["paths"].items():
-        assert spec["servers"][0]["url"] + path in text
-        example = methods["post"]["requestBody"]["content"]["application/json"]["example"]
-        assert json.dumps(example, ensure_ascii=False) in text, path
+        assert link in ("style.css", "site.js", "rpc.proto"), link
+        assert Path("src" if link == "rpc.proto" else "docs", link).is_file()
+schema = Path("src/rpc.proto").read_text()
+assert "rpc.proto" in guide.links
+assert "MYMEDIA_ORGANIZER_URL" in text and "Connect-Protocol-Version: 1" in text
+assert "http://127.0.0.1:8792/mymedia.organizer.v1.OrganizerService/Plan" in text
+for method in re.findall(r"\brpc (\w+)\(", schema):
+    assert method in text, method

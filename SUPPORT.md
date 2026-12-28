@@ -1,6 +1,6 @@
 # 片屿媒体整理使用帮助
 
-先按[快速开始](README.md#快速开始)在本机试用。HTTP 排错请先核对端口 `8792` 和 `Content-Type: application/json`。
+先按[快速开始](README.md#快速开始)在本机试用。ConnectRPC 排错请先核对端口 `8792`、请求头 `Connect-Protocol-Version: 1` 与 [RPC 方法名](src/rpc.proto)。主服务使用 `application/proto`，调试时也可使用 `application/json`。
 
 | 现象 | 排查方法 |
 | --- | --- |

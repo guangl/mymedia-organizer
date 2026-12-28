@@ -20,6 +20,7 @@ jobs:
           sudo apt-get install -y ffmpeg
           rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview
           cargo install cargo-llvm-cov --locked --version 0.8.7
+          (cd src && npx --yes @bufbuild/buf@1.76.0 build rpc.proto --as-file-descriptor-set -o - | cmp - rpc.bin)
           bash ci/verify.sh
           docker build -t mymedia-organizer .
 

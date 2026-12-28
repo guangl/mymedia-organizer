@@ -1,6 +1,11 @@
-use super::assess;
 use super::naming::{component, expand, validate_template};
+use super::{assess, compare};
+use super::{
+    compare_tracks,
+    naming::{Release, destination},
+};
 use serde_json::json;
+use std::path::Path;
 #[test]
 fn recommends_only_comparable_intact_duplicates() {
     let low = json!({"id":"a","path":"a.mp4","problem":"","info":{"width":1280,"height":720,"duration":120}});
@@ -122,4 +127,177 @@ fn skips_missing_singleton_and_zero_length_candidates() {
         assess(&mut group);
         assert!(group["recommendation"].is_null());
     }
+}
+
+#[test]
+fn compares_distinct_track_labels_per_file_and_flags_older_scans() {
+    let mut files = [
+        json!({"info":{"trackLabels":["音轨 aac","音轨 aac","内封字幕 ass"],"sidecar":"unknown"}}),
+        json!({"info":{"trackLabels":["内封字幕 ass"],"sidecar":"unknown"}}),
+        json!({"info":null}),
+    ];
+    compare_tracks(&mut files);
+    assert_eq!(files[0]["warnings"], json!(["本组仅此文件标有音轨 aac"]));
+    assert_eq!(files[1]["warnings"], json!([]));
+    assert_eq!(
+        files[2]["warnings"],
+        json!(["缺少轨道明细，请先核对原文件"])
+    );
+}
+
+#[test]
+fn renders_relative_paths_and_preserves_identity_without_touching_disk() {
+    let release = || Release {
+        original: "[Group] Original.1080p.x265.X265",
+        parent: Some(Path::new("Film (2020) [tmdbid=12]/Season 02")),
+        title: "Film",
+        season: "2",
+        episode: "4",
+        year: "",
+        quality: "HD",
+        naming: "{flat}{title}",
+        tmdb_id: Some("12"),
+    };
+    let build = |r| destination(r).map(|p| p.to_str().unwrap().to_owned());
+    assert_eq!(
+        build(release()).unwrap(),
+        "[Group] Film (2020) [tmdbid=12].S02E04.1080p.x265"
+    );
+    assert!(
+        build(Release {
+            season: "",
+            ..release()
+        })
+        .is_err()
+    );
+    assert!(
+        build(Release {
+            title: "../bad",
+            ..release()
+        })
+        .is_err()
+    );
+    assert_eq!(
+        build(Release {
+            episode: "",
+            ..release()
+        })
+        .unwrap(),
+        "Film"
+    );
+    assert_eq!(
+        build(Release {
+            naming: "{title}.{quality}.{clean}",
+            ..release()
+        })
+        .unwrap(),
+        "Film/Season 2/Film.HD..S2E4"
+    );
+    assert_eq!(
+        build(Release {
+            naming: "{title}/{season}/{title}.{tags}",
+            season: "",
+            episode: "",
+            ..release()
+        })
+        .unwrap(),
+        "Film/Film.1080p.x265"
+    );
+    assert_eq!(
+        build(Release {
+            naming: "{flat}{title}.{season}.{episode}.{group}.{year}",
+            year: "2021",
+            tmdb_id: None,
+            ..release()
+        })
+        .unwrap(),
+        "Film.2.4.Group.2021"
+    );
+}
+
+#[test]
+fn warning_and_edition_analysis_remains_local_to_each_group() {
+    let mut groups = [
+        json!({"files":[{"path":"Film.extended.mkv","info":{"trackLabels":["A"],"sidecar":"yes"}},{"info":{"sidecar":"no","trackLabels":[]}}]}),
+        json!({"files":[{"info":{"trackLabels":["A"]}}]}),
+        json!({"files":null}),
+    ];
+    compare(&mut groups);
+    assert_eq!(groups[0]["files"][0]["edition"], "extended");
+    assert_eq!(
+        groups[0]["files"][0]["warnings"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        groups[1]["files"][0]["warnings"],
+        json!(["本组仅此文件标有A"])
+    );
+    assert!(groups[2]["files"].is_null());
+}
+
+#[test]
+fn checks_year_hints_and_does_not_duplicate_existing_tags() {
+    let episode = Release {
+        original: "Film.1080p",
+        parent: Some(Path::new("Film (2023)/Film (201)/Film (202x)")),
+        title: "Film",
+        season: "1",
+        episode: "3",
+        year: "",
+        quality: "1080p",
+        naming: "{flat}{title}.{quality}",
+        tmdb_id: None,
+    };
+    let path = |item| destination(item).unwrap();
+    assert_eq!(
+        path(Release { ..episode }),
+        Path::new("Film.1080p (2023).S01E03")
+    );
+    assert_eq!(
+        path(Release {
+            parent: None,
+            ..episode
+        }),
+        Path::new("Film.1080p.S01E03")
+    );
+    assert_eq!(
+        path(Release {
+            naming: "{flat}{title} (2023)",
+            ..episode
+        }),
+        Path::new("Film (2023).S01E03.1080p")
+    );
+    assert_eq!(
+        path(Release {
+            naming: "{flat}{title} [tmdbid=12]",
+            tmdb_id: Some("12"),
+            parent: None,
+            ..episode
+        }),
+        Path::new("Film [tmdbid=12].S01E03.1080p")
+    );
+    assert_eq!(
+        path(Release {
+            naming: "{title}",
+            episode: "",
+            season: "",
+            ..episode
+        }),
+        Path::new("Film/Film.1080p")
+    );
+    assert!(
+        destination(Release {
+            naming: "{title}/{year}/{title}",
+            ..episode
+        })
+        .is_err()
+    );
+    assert!(
+        destination(Release {
+            naming: "{title}/{season}/{title}",
+            season: " ",
+            ..episode
+        })
+        .is_err()
+    );
 }

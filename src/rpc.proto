@@ -1,0 +1,57 @@
+syntax = "proto3";
+package mymedia.organizer.v1;
+
+service OrganizerService {
+  rpc Destinations(DestinationsRequest) returns (DestinationsResponse);
+  rpc Compare(CompareRequest) returns (CompareResponse);
+  rpc Plan(PlanRequest) returns (PlanResponse);
+  rpc Assess(AssessRequest) returns (AssessResponse);
+}
+message PlanRequest {
+  string template = 1;
+  map<string,string> fields = 2;
+}
+message PlanResponse { string path = 1; }
+message AssessRequest {
+  string kind = 1;
+  repeated string files_json = 2;
+}
+message AssessResponse { string group_json = 1; }
+
+// Inputs contain no filesystem roots. Results preserve request order.
+message Release {
+  string original = 1;
+  string parent = 2;
+  string title = 3;
+  string year = 4;
+  string season = 5;
+  string episode = 6;
+  string quality = 7;
+  string naming = 8;
+  optional string tmdb_id = 9;
+}
+message DestinationsRequest { repeated Release releases = 1; }
+message DestinationsResponse { repeated string paths = 1; }
+
+// Media analysis is extensible. Only the relevant probe fields travel as JSON.
+message Candidate {
+  string name = 1;
+  uint64 bytes = 2;
+  bool damaged = 3;
+  string info_json = 4;
+}
+message Group {
+  string kind = 1;
+  repeated Candidate files = 2;
+}
+message CompareRequest { repeated Group groups = 1; }
+message Advice {
+  string edition = 1;
+  repeated string warnings = 2;
+}
+message Comparison {
+  repeated Advice files = 1;
+  optional uint32 keep = 2;
+  string reason = 3;
+}
+message CompareResponse { repeated Comparison groups = 1; }

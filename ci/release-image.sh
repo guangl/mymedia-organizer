@@ -19,8 +19,9 @@ for file in LICENSE NOTICE THIRD_PARTY.md; do
 done
 url="http://$(docker port "$id" 8792/tcp)"
 request=(curl -sS --max-time 10 --retry 5 --retry-connrefused)
-sample=$(jq -ce '.paths[].post.requestBody.content["application/json"].example' openapi.json)
-"${request[@]}" -f --json "$sample" "$url/v1/organizer" | jq -e 'type == "object"' >/dev/null
+"${request[@]}" -f -H 'Connect-Protocol-Version: 1' \
+  --json '{"template":"{title}","fields":{"title":"Film"}}' \
+  "$url/mymedia.organizer.v1.OrganizerService/Plan" | jq -e '.path == "Film"' >/dev/null
 
 mkdir -p dist
 docker save "$image" | gzip -1 > "dist/mymedia-organizer-$version-linux-$arch.tar.gz"

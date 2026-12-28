@@ -30,17 +30,59 @@ async fn http_contract() {
         done.await.unwrap();
         Ok(())
     }));
-    let good = r#"{"action":"plan","template":"{title}","fields":{"title":"Film"}}"#;
-    let bad = r#"{"action":"plan","template":"{title}","fields":{}}"#;
-    for (body, status, fragment) in [
-        (good, 200, r#""path":"Film""#),
-        (bad, 422, "error"),
-        (good, 200, r#""path":"Film""#),
+    let good = r#"{"template":"{title}","fields":{"title":"Film"}}"#;
+    let bad = r#"{"template":"{title}","fields":{}}"#;
+    for (method, body, status, fragment) in [
+        ("Plan", good, 200, r#""path":"Film""#),
+        ("Plan", bad, 400, "invalid_argument"),
+        ("Plan", good, 200, r#""path":"Film""#),
+        (
+            "Assess",
+            r#"{"kind":"related","filesJson":["{}"]}"#,
+            200,
+            "groupJson",
+        ),
+        (
+            "Assess",
+            r#"{"filesJson":["bad"]}"#,
+            400,
+            "invalid_argument",
+        ),
+        (
+            "Assess",
+            r#"{"filesJson":["false"]}"#,
+            400,
+            "invalid_argument",
+        ),
+        (
+            "Destinations",
+            r#"{"releases":[{"title":"Film","naming":"{flat}{title}"},{"title":"Show","season":"1","episode":"3","naming":"{title}"}]}"#,
+            200,
+            r#""paths":["Film","Show/Season 1/Show.S1E3"]"#,
+        ),
+        (
+            "Destinations",
+            r#"{"releases":[{"title":"../Film","naming":"{title}"}]}"#,
+            400,
+            "invalid_argument",
+        ),
+        (
+            "Compare",
+            r#"{"groups":[{"kind":"related","files":[{"name":"extended","infoJson":"{\"duration\":60,\"width\":720,\"height\":360}"},{"name":"extended","infoJson":"{\"duration\":60,\"width\":1920,\"height\":1080}"}]},{"kind":"exact","files":[{"damaged":true,"infoJson":"{}"}]}]}"#,
+            200,
+            r#""keep":1"#,
+        ),
+        (
+            "Compare",
+            r#"{"groups":[{"files":[{"infoJson":"bad"}]}]}"#,
+            400,
+            "invalid_argument",
+        ),
     ] {
         let (mut client, socket) = duplex(8192);
         tx.send(socket).await.unwrap();
         let request = format!(
-            "POST /v1/organizer HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST /mymedia.organizer.v1.OrganizerService/{method} HTTP/1.1\r\nHost: localhost\r\nConnect-Protocol-Version: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
         client.write_all(request.as_bytes()).await.unwrap();
