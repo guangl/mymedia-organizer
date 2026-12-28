@@ -3,7 +3,7 @@ members = ["core"]
 resolver = "3"
 
 [workspace.package]
-version = "1.0.0-rc.30"
+version = "1.0.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -16,6 +16,10 @@ name = "mymedia-organizer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "用片名、年份和季集信息生成相对路径，比较多个版本的质量，在本地预览并创建硬链接。"
+repository = "https://github.com/guangl/mymedia-organizer"
+readme = "README.md"
+publish = false
 
 [dependencies]
 media-organizer-core = { path = "core" }

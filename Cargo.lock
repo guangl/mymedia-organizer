@@ -223,7 +223,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "media-organizer-core"
-version = "1.0.0-rc.30"
+version = "1.0.0"
 dependencies = [
  "regex",
  "serde_json",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "mymedia-organizer"
-version = "1.0.0-rc.30"
+version = "1.0.0"
 dependencies = [
  "axum",
  "media-organizer-core",
