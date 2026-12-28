@@ -5,6 +5,7 @@ use std::{
     sync::LazyLock,
 };
 
+pub mod identify;
 pub mod naming;
 
 static EDITION: LazyLock<Regex> = LazyLock::new(|| {

@@ -1,5 +1,7 @@
 //! Non-recursive template expansion. Validate the rendered component before joining a path.
 use regex::Regex;
+use serde_json::{Value, json};
+use std::ops::{BitAnd, BitOr};
 use std::{
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -262,4 +264,111 @@ impl Season<'_> {
         normalized.matches_title(&bare)
             || (!self.year.is_empty() && bare == format!("{expected} ({})", self.year))
     }
+}
+
+pub fn flat(template: &str) -> bool {
+    template.starts_with(FLAT_PREFIX)
+}
+pub fn intake_series(intake: bool, episode: &str) -> bool {
+    intake && !episode.is_empty()
+}
+pub fn needs_hint(template: &str, intake: bool, episode: &str) -> bool {
+    flat(template) && !intake && !episode.is_empty()
+}
+pub fn library_destination(
+    item: Release<'_>,
+    intake: bool,
+    preserve: bool,
+    private_name: impl FnOnce(bool) -> Option<String>,
+) -> Result<PathBuf> {
+    validate_template(item.naming)?;
+    if flat(item.naming) && preserve {
+        let name = private_name(intake).ok_or("无法识别原文件名")?;
+        return Ok(PathBuf::from(component(&name)?));
+    }
+    destination(item)
+}
+impl Season<'_> {
+    pub fn existing<'a>(&self, path: &'a Path, root: &Path) -> Option<&'a Path> {
+        let dir = path.parent()?;
+        let show = dir.parent()?;
+        (show.parent() == Some(root)
+            && self.matches_season(dir.file_name()?.to_str()?)
+            && self.delivered(show.file_name()?.to_str()?))
+        .then_some(dir)
+    }
+}
+pub struct Arrival<'a> {
+    pub trigger: &'a str,
+    pub kind: &'a str,
+    pub title: &'a str,
+    pub episode: &'a str,
+    pub path: &'a str,
+    pub problem: &'a str,
+    pub has_rule: bool,
+    pub shared: bool,
+}
+impl Arrival<'_> {
+    pub fn organize(&self) -> bool {
+        static EXCLUDED: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)/(BDMV|VIDEO_TS)/|\.m3u8?$").unwrap());
+        matches!(self.trigger, "event" | "reconcile" | "cron")
+            && self.problem.is_empty()
+            && matches!(self.kind, "movie" | "series" | "anime" | "documentary")
+            && (matches!(self.kind, "movie" | "documentary") || !self.episode.is_empty())
+            && !self.title.is_empty()
+            && !EXCLUDED.is_match(self.path)
+            && !self.has_rule
+            && !self.shared
+    }
+}
+
+/// Reuse exactly one matching directory. A file, symlink or ambiguous
+/// match requires manual organization.
+pub fn directory(default: &str, matches: &[(String, bool)]) -> Result<String> {
+    let selected = match matches {
+        [] => default,
+        [(name, true)] => name,
+        _ => return Err("目录匹配不唯一或目标不可用，请手动整理"),
+    };
+    component(selected).map(str::to_owned)
+}
+
+pub const FLAT_PREFIX: &str = "{flat}";
+pub const DEFAULT_LIBRARY: &str = "movie";
+pub const PRIVATE: &str = "av";
+pub const MOVE: &str = "move";
+
+pub fn prepare_file(row: &mut Value) {
+    let private = row["provider"] == PRIVATE;
+    row["preserve_stem"] = json!(private);
+    if private || row["library_provider"] == PRIVATE {
+        row["kind"] = json!(PRIVATE);
+    }
+    let prefer_series = flat(row["naming"].as_str().unwrap_or_default())
+        && row["episode"] != ""
+        && row["series"] != "";
+    if prefer_series || row["title"].as_str().is_none_or(str::is_empty) {
+        row["title"] = row["series"].take();
+    }
+}
+
+pub struct Automatic<T> {
+    pub explicit: T,
+    pub no_rule: T,
+    pub enabled: T,
+    pub default_library: T,
+    pub other_action: T,
+    pub structured: T,
+    pub private: T,
+    pub at_root: T,
+}
+impl<T: BitAnd<Output = T> + BitOr<Output = T>> Automatic<T> {
+    pub fn eligible(self) -> T {
+        (self.explicit | (self.no_rule & self.enabled & self.default_library))
+            & (self.other_action | (self.structured & self.private & self.at_root))
+    }
+}
+pub fn automatic_scope(moving: bool) -> &'static str {
+    if moving { "private" } else { "version" }
 }

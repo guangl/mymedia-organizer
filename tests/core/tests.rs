@@ -315,3 +315,61 @@ fn matches_delivered_seasons_without_crossing_remakes() {
     assert!(!season.delivered("剧集 (2023) [tmdbid=3]"));
     assert_eq!(season.default_name(), "Season 00");
 }
+
+#[test]
+fn intake_excludes_shared_paths_and_disc_members() {
+    let mut v = super::naming::Arrival {
+        trigger: "event",
+        kind: "movie",
+        episode: "",
+        title: "Film",
+        path: "/dir/a.mp4",
+        problem: "",
+        has_rule: false,
+        shared: false,
+    };
+    assert!(v.organize());
+    v.shared = true;
+    assert!(!v.organize());
+    v.shared = false;
+    v.path = "/dir/BDMV/a.m2ts";
+    assert!(!v.organize());
+}
+
+#[test]
+fn directory_reuse_rejects_ambiguity_and_non_directories() {
+    assert_eq!(super::naming::directory("First", &[]).unwrap(), "First");
+    let names = [("Season 01".to_owned(), true), ("S01".to_owned(), false)];
+    assert_eq!(
+        super::naming::directory("First", &names[..1]).unwrap(),
+        "Season 01"
+    );
+    assert!(super::naming::directory("First", &names[1..]).is_err());
+    assert!(super::naming::directory("First", &names).is_err());
+}
+
+#[test]
+fn distinguishes_root_private_moves_and_series_naming() {
+    let mut file = json!({"provider":"av","library_provider":"auto","naming":"{flat}","episode":"01","series":"Show","title":"Part"});
+    super::naming::prepare_file(&mut file);
+    assert_eq!(file["title"], "Show");
+    assert_eq!(file["kind"], "av");
+    assert_eq!(file["preserve_stem"], true);
+    let candidate = |at_root| {
+        super::naming::Automatic {
+            explicit: false,
+            no_rule: true,
+            enabled: true,
+            default_library: true,
+            other_action: false,
+            structured: true,
+            private: true,
+            at_root,
+        }
+        .eligible()
+    };
+    assert!(candidate(true));
+    assert!(!candidate(false));
+    assert_eq!(super::naming::automatic_scope(true), "private");
+    assert_eq!(super::naming::automatic_scope(false), "version");
+}
