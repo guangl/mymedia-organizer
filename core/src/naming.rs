@@ -1,5 +1,10 @@
 //! Non-recursive template expansion. Validate the rendered component before joining a path.
-use std::path::{Path, PathBuf};
+use regex::Regex;
+use std::{
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
+use unicode_normalization::UnicodeNormalization;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -197,4 +202,64 @@ pub fn destination(item: Release<'_>) -> Result<PathBuf> {
         }
     }
     Ok(parent.join(component(stem.trim())?))
+}
+
+pub fn intake_template(episode: &str) -> &'static str {
+    if episode.is_empty() {
+        "{flat}{title}{clean}"
+    } else {
+        "{title}"
+    }
+}
+
+pub fn disambiguate(stem: &str, id: &str) -> Result<String> {
+    let name = format!("{stem}.{}", id.chars().take(8).collect::<String>());
+    component(&name)?;
+    Ok(name)
+}
+
+pub struct Season<'a> {
+    pub title: &'a str,
+    pub year: &'a str,
+    pub number: u32,
+}
+impl Season<'_> {
+    pub fn default_name(&self) -> String {
+        format!("Season {:02}", self.number)
+    }
+    pub fn matches_season(&self, s: &str) -> bool {
+        static SEASON: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)^(?:season\s*|s|第)(\d{1,3})季?$").unwrap());
+
+        let season = self.number;
+        (season == 0 && (s.eq_ignore_ascii_case("specials") || s == "特别篇"))
+            || SEASON
+                .captures(s)
+                .is_some_and(|c| c[1].parse() == Ok(season))
+    }
+    pub fn matches_title(&self, s: &str) -> bool {
+        static YEAR: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^(.+?)\s*\((\d{4})\)$").unwrap());
+
+        let title = self.title;
+        s.eq_ignore_ascii_case(title)
+            || (self.year.is_empty()
+                && YEAR
+                    .captures(s)
+                    .is_some_and(|c| c[1].eq_ignore_ascii_case(title)))
+    }
+    pub fn delivered(&self, name: &str) -> bool {
+        static HINT: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)\s*\[(?:tmdbid|bangumiid)=[0-9]+\]$").unwrap());
+
+        let name = name.nfkc().collect::<String>();
+        let bare = HINT.replace(&name, "");
+        let expected = self.title.nfkc().collect::<String>();
+        let normalized = Season {
+            title: &expected,
+            ..*self
+        };
+        normalized.matches_title(&bare)
+            || (!self.year.is_empty() && bare == format!("{expected} ({})", self.year))
+    }
 }

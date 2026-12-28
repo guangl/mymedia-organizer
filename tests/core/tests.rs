@@ -1,4 +1,4 @@
-use super::naming::{component, expand, validate_template};
+use super::naming::{Season, component, expand, validate_template};
 use super::{assess, compare};
 use super::{
     compare_tracks,
@@ -300,4 +300,18 @@ fn checks_year_hints_and_does_not_duplicate_existing_tags() {
         })
         .is_err()
     );
+}
+
+#[test]
+fn matches_delivered_seasons_without_crossing_remakes() {
+    let season = Season {
+        title: "剧集",
+        year: "2024",
+        number: 0,
+    };
+    assert!(season.matches_season("特别篇") && season.matches_season("Specials"));
+    assert!(!season.matches_season("S01"));
+    assert!(season.delivered("剧集 (2024) [bangumiid=10]"));
+    assert!(!season.delivered("剧集 (2023) [tmdbid=3]"));
+    assert_eq!(season.default_name(), "Season 00");
 }

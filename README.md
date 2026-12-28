@@ -13,6 +13,8 @@
 
 [版本记录](CHANGELOG.md) · [使用帮助](SUPPORT.md) · [参与贡献](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [第三方声明](THIRD_PARTY.md)
 
+[文件命名](core/src/naming.rs)负责季目录匹配、命名模板和重名处理。文件读写由宿主执行。
+
 ## 快速开始
 
 使用稳定版 Rust，在仓库根目录运行 `cargo install --locked --path .` 后执行 `mymedia-organizer serve`。默认监听 `127.0.0.1:8792`。也可用当前源码构建容器。服务没有内置鉴权，示例仅向本机开放端口。
