@@ -7,6 +7,7 @@ use std::{
 
 pub mod duplicates;
 pub mod identify;
+pub mod intake;
 pub mod naming;
 
 static EDITION: LazyLock<Regex> = LazyLock::new(|| {

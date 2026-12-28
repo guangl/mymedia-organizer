@@ -1,3 +1,4 @@
+use super::intake::{Work, title};
 use super::naming::{Season, component, expand, validate_template};
 use super::{assess, compare};
 use super::{
@@ -5,7 +6,7 @@ use super::{
     naming::{Release, destination},
 };
 use serde_json::json;
-use std::path::Path;
+use std::{env, fs, path::Path, process};
 #[test]
 fn recommends_only_comparable_intact_duplicates() {
     let low = json!({"id":"a","path":"a.mp4","problem":"","info":{"width":1280,"height":720,"duration":120}});
@@ -303,6 +304,89 @@ fn checks_year_hints_and_does_not_duplicate_existing_tags() {
 }
 
 #[test]
+fn organizes_verified_downloads_with_original_sources_and_localized_titles() {
+    let root = Path::new("library");
+    let source = Path::new("99.9 (2016) S02E01.mkv");
+    let caption = Path::new("99.9 (2016) S02E01.zh.srt");
+    for kind in ["series", "anime"] {
+        let work = Work {
+            kind,
+            title: "99.9 -刑事专业律师-",
+            season: 2,
+        };
+        let plan = work
+            .organize(root, 1, source, vec![caption, Path::new("en.ass")])
+            .unwrap();
+        let folder = root.join("99.9 -刑事专业律师-/Season 02");
+        assert_eq!(work.folder(root).unwrap(), folder);
+        assert_eq!(plan.video, folder.join("99.9 -刑事专业律师- S02E01.mkv"));
+        assert_eq!(
+            plan.subtitles[0],
+            (
+                caption,
+                folder.join("Subs/99.9 -刑事专业律师- S02E01.zh.srt")
+            )
+        );
+        assert_eq!(
+            plan.subtitles[1].1,
+            folder.join("Subs/99.9 -刑事专业律师- S02E01.en.ass")
+        );
+    }
+    let movie = Work {
+        kind: "movie",
+        title: "湖！",
+        season: 1,
+    };
+    assert_eq!(movie.folder(root).unwrap(), root);
+    assert_eq!(
+        movie.organize(root, 1, source, vec![]).unwrap().video,
+        root.join("湖！.mkv")
+    );
+    let private = Work {
+        kind: "av",
+        title: "AB-123",
+        season: 1,
+    };
+    assert_eq!(
+        private
+            .organize(root, 1, source, vec![caption])
+            .unwrap()
+            .subtitles[0]
+            .1,
+        root.join("AB-123.zh.srt")
+    );
+    assert_eq!(title("anime", "湖！ (2025) [tmdbid=73]").unwrap(), "湖！");
+    assert_eq!(title("anime", "(2025)").unwrap(), "(2025)");
+    assert!(title("series", "../湖").is_err());
+    assert!(
+        Work {
+            kind: "unknown",
+            ..movie
+        }
+        .folder(root)
+        .is_err()
+    );
+    let temp = env::temp_dir().join(format!("organizer-intake-{}", process::id()));
+    fs::create_dir(&temp).unwrap();
+    let work = temp.join("湖！");
+    let season = Season {
+        title: "湖！",
+        year: "",
+        number: 1,
+    };
+    fs::write(&work, "file").unwrap();
+    assert!(season.folder(&temp).is_err());
+    assert!(season.folder(&work).is_err());
+    fs::remove_file(&work).unwrap();
+    fs::create_dir_all(work.join("Season 1")).unwrap();
+    fs::create_dir_all(work.join("Season 2")).unwrap();
+    assert_eq!(season.folder(&temp).unwrap(), work.join("Season 1"));
+    fs::create_dir_all(work.join("Season 01")).unwrap();
+    assert!(season.folder(&temp).is_err());
+    fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
 fn matches_delivered_seasons_without_crossing_remakes() {
     let season = Season {
         title: "剧集",
@@ -314,6 +398,9 @@ fn matches_delivered_seasons_without_crossing_remakes() {
     assert!(season.delivered("剧集 (2024) [bangumiid=10]"));
     assert!(!season.delivered("剧集 (2023) [tmdbid=3]"));
     assert_eq!(season.default_name(), "Season 00");
+    assert_eq!(season.episode_stem("1").unwrap(), "剧集 S00E01");
+    assert_eq!(season.episode_stem("103").unwrap(), "剧集 S00E103");
+    assert!(season.episode_stem("../2").is_err());
 }
 
 #[test]

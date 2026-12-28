@@ -229,6 +229,16 @@ impl Season<'_> {
     pub fn default_name(&self) -> String {
         format!("Season {:02}", self.number)
     }
+    pub fn episode_stem(&self, episode: &str) -> Result<String> {
+        let episode = episode.parse::<u32>().map_err(|_| "集编号无效")?;
+        let stem = format!(
+            "{} S{:02}E{episode:02}",
+            component(self.title)?,
+            self.number
+        );
+        component(&stem)?;
+        Ok(stem)
+    }
     pub fn matches_season(&self, s: &str) -> bool {
         static SEASON: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?i)^(?:season\s*|s|第)(\d{1,3})季?$").unwrap());
