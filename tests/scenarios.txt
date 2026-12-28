@@ -1,0 +1,12 @@
+stdin-json
+invalid-request
+invalid-payload
+invalid-bind
+render-template
+reject-unsafe-fields
+reject-invalid-group
+compare-versions
+preview-no-write
+create-hard-link
+no-clobber
+reject-unsafe-link
