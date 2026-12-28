@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use media_organizer_core::disk;
 use media_organizer_core::{
     assess,
     naming::{component, expand, validate_template},
@@ -49,7 +51,7 @@ pub fn process(input: Request) -> Result<Value, &'static str> {
 // Only a local caller can write. Hard links never replace an existing destination.
 pub fn local(args: &[String]) -> Result<Value, Box<dyn Error>> {
     let [action, source, name] = args else {
-        return Err("usage: mymedia-organizer preview|link FILE NEW_NAME".into());
+        return Err("usage: mymedia-organizer preview|link|rename FILE NEW_NAME".into());
     };
     let path = Path::new(source);
     if !path.symlink_metadata()?.is_file() {
@@ -57,6 +59,18 @@ pub fn local(args: &[String]) -> Result<Value, Box<dyn Error>> {
     }
     let target = path.with_file_name(component(name)?);
     match action.as_str() {
+        #[cfg(unix)]
+        "rename" => {
+            // Resolve the parent only. Never dereference a symlink in place of the source.
+            let absolute = std::path::absolute(path)?;
+            let parent = absolute
+                .parent()
+                .ok_or("missing directory")?
+                .canonicalize()?;
+            let source = parent.join(absolute.file_name().ok_or("missing filename")?);
+            let receipt = disk::rename(&source, name)?;
+            return Ok(json!({"target":receipt.path,"renamed":true}));
+        }
         "link" => fs::hard_link(path, &target)?,
         "preview" => {}
         _ => return Err("unknown action".into()),

@@ -491,3 +491,46 @@ fn chinese_work_title_takes_precedence_over_parsed_series_in_flat_libraries() {
     assert_eq!(row["title"], "99.9");
     assert_eq!(row["metadata_title"], false);
 }
+
+#[test]
+fn per_library_templates_distinguish_rename_from_organizing_into_folders() {
+    for kind in [
+        "movie",
+        "series",
+        "anime",
+        "documentary",
+        "music",
+        "novel",
+        "comic",
+    ] {
+        validate_template(super::naming::library_template(kind)).unwrap();
+    }
+    let pattern = "{title} ({year})/Season {season}/{title}.S{season}E{episode}{clean}";
+    let release = || Release {
+        original: "[Team] Old.HD",
+        parent: None,
+        title: "月球",
+        season: "01",
+        episode: "02",
+        quality: "",
+        year: "2009",
+        naming: pattern,
+        tmdb_id: None,
+    };
+    assert_eq!(
+        destination(release()).unwrap(),
+        Path::new("月球 (2009)/Season 01/月球.S01E02")
+    );
+    assert_eq!(
+        super::naming::rename(release()).unwrap(),
+        Path::new("月球.S01E02")
+    );
+    assert_eq!(super::naming::private_template(pattern), pattern);
+    assert!(!super::naming::default_intake(pattern));
+    assert!(super::naming::default_intake(
+        super::naming::library_template("anime")
+    ));
+    let mut invalid = release();
+    invalid.title = "../escape";
+    assert!(super::naming::rename(invalid).is_err());
+}

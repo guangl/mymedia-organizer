@@ -5,6 +5,8 @@ use std::{
     sync::LazyLock,
 };
 
+#[cfg(unix)]
+pub mod disk;
 pub mod duplicates;
 pub mod identify;
 pub mod intake;

@@ -80,6 +80,16 @@ pub struct Release<'a> {
 /// Return a relative destination without an extension. Validate every component
 /// after expansion so metadata cannot inject directories.
 pub fn destination(item: Release<'_>) -> Result<PathBuf> {
+    render_path(item, false)
+}
+
+/// Render only the last component. The caller keeps each file in its own
+/// directory, even for multi-root selections and nested subtitle folders.
+pub fn rename(item: Release<'_>) -> Result<PathBuf> {
+    render_path(item, true)
+}
+
+fn render_path(item: Release<'_>, in_place: bool) -> Result<PathBuf> {
     validate_template(item.naming)?;
     let flat = item.naming.starts_with("{flat}");
     let title = component(item.title)?;
@@ -128,14 +138,18 @@ pub fn destination(item: Release<'_>) -> Result<PathBuf> {
     let name = if let Some(name) = item.naming.strip_prefix("{flat}") {
         name
     } else if let Some((folders, name)) = item.naming.rsplit_once('/') {
-        for folder in folders.split('/') {
-            let part = render(folder)?;
-            if part.trim().is_empty() && folder == "{season}" && item.season.is_empty() {
-                continue;
+        if !in_place {
+            for folder in folders.split('/') {
+                let part = render(folder)?;
+                if part.trim().is_empty() && folder == "{season}" && item.season.is_empty() {
+                    continue;
+                }
+                parent.push(component(part.trim())?);
             }
-            parent.push(component(part.trim())?);
         }
         name
+    } else if in_place {
+        item.naming
     } else {
         parent.push(title);
         if !item.season.is_empty() {
@@ -204,6 +218,28 @@ pub fn destination(item: Release<'_>) -> Result<PathBuf> {
         }
     }
     Ok(parent.join(component(stem.trim())?))
+}
+
+pub const VIDEO_DEFAULT: &str = "{flat}{title}";
+
+pub fn library_template(kind: &str) -> &'static str {
+    match kind {
+        "movie" | "series" | "anime" | "documentary" => VIDEO_DEFAULT,
+        _ => "{title}",
+    }
+}
+
+/// Use the built-in arrival layout unless the library has a custom pattern.
+pub fn default_intake(pattern: &str) -> bool {
+    pattern == VIDEO_DEFAULT
+}
+
+pub fn private_template(pattern: &str) -> &str {
+    if default_intake(pattern) {
+        "{title}/{title}{clean}"
+    } else {
+        pattern
+    }
 }
 
 pub fn intake_template(episode: &str) -> &'static str {
@@ -292,7 +328,9 @@ pub fn library_destination(
     private_name: impl FnOnce(bool) -> Option<String>,
 ) -> Result<PathBuf> {
     validate_template(item.naming)?;
-    if flat(item.naming) && preserve {
+    if default_intake(item.naming) && preserve
+        || intake && preserve && item.naming == intake_template("")
+    {
         let name = private_name(intake).ok_or("无法识别原文件名")?;
         return Ok(PathBuf::from(component(&name)?));
     }

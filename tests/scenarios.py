@@ -74,6 +74,14 @@ def exercise(root):
     run("preview", reject=True)
     assert source.exists() and not (root / "bad").exists()
     passed("reject-unsafe-link")
+    run("rename", alias, "bad", reject=True)
+    run("rename", source, "../bad", reject=True)
+    run("rename", source, other.name, reject=True)
+    assert other.read_bytes() == b"preserve" and source.read_bytes() == b"sample"
+    renamed = root / "已整理.mkv"
+    assert run("rename", source, renamed.name) == {"renamed": True, "target": str(renamed.resolve())}
+    assert not source.exists() and renamed.read_bytes() == b"sample" and renamed.samefile(target)
+    passed("rename-no-clobber")
 
 if not __debug__:
     raise RuntimeError("assertions required")

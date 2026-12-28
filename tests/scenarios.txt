@@ -10,3 +10,4 @@ preview-no-write
 create-hard-link
 no-clobber
 reject-unsafe-link
+rename-no-clobber

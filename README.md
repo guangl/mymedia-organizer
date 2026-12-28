@@ -5,7 +5,7 @@
 [![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-2767bc)](LICENSE)
 [![正式版](https://img.shields.io/github/v/release/guangl/mymedia-organizer)](https://github.com/guangl/mymedia-organizer/releases/latest)
 
-用片名、年份和季集信息生成相对路径，比较多个版本的质量，在本地预览并创建硬链接。可独立使用命令行、标准输入或 ConnectRPC。[片屿](https://github.com/guangl/my-media)可调用独立部署的整理服务，也可在进程内调用同一[核心库](core)。独立服务无需挂载媒体目录或连接数据库。
+用片名、年份和季集信息生成相对路径，比较多个版本的质量，在本地预览、改名和创建硬链接。可独立使用命令行、标准输入或 ConnectRPC。[片屿](https://github.com/guangl/my-media)可调用独立部署的整理服务，也可在进程内调用同一[核心库](core)。独立服务无需挂载媒体目录或连接数据库。
 
 [快速开始](#快速开始) · [ConnectRPC 与标准输入](#connectrpc-与标准输入) · [Protobuf 定义](src/rpc.proto) · [验证](#验证)
 
@@ -13,7 +13,7 @@
 
 [版本记录](CHANGELOG.md) · [使用帮助](SUPPORT.md) · [参与贡献](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [第三方声明](THIRD_PARTY.md)
 
-[文件命名](core/src/naming.rs)负责季目录匹配、命名模板和重名处理。文件读写由宿主执行。
+[文件命名](core/src/naming.rs)负责季目录匹配、命名模板和重名处理。[本地执行器](core/src/disk/mod.rs)直接修改磁盘文件，复核源版本、目标目录与占用情况，返回包含实际路径和新版本的回执。
 
 [订阅入库](core/src/intake.rs)接收已核验的下载文件和作品信息，统一生成正片及字幕路径。电影使用默认平铺模板，剧集和番剧复用唯一匹配的季目录，分集使用作品名和季集号。
 
@@ -34,10 +34,13 @@ docker run --rm --read-only --cap-drop ALL -p 127.0.0.1:8792:8792 mymedia-organi
 
 ```sh
 mymedia-organizer preview old.mkv Film.mkv
-mymedia-organizer link old.mkv Film.mkv
+mymedia-organizer rename old.mkv Film.mkv
+mymedia-organizer link Film.mkv Copy.mkv
 ```
 
-仅本地 `link` 在同一目录内创建硬链接，要求源为普通文件，目标不存在。硬链接共享文件内容。不会删除、覆盖或移动源文件。批量移动、回滚和关联文件同步仍由 MyMedia 管理。
+在 Linux 和 macOS 上，`rename` 直接修改同目录文件名，参数需包含扩展名。`link` 在同一目录创建硬链接，保留原文件。两者均拒绝符号链接源和已有目标。远程接口不接受磁盘写入命令。
+
+批量操作可直接使用 Rust 核心库。通过 [Batch::add](core/src/disk/planning.rs) 传入原文件、关联文件清单和 `Destination::Rename` 模板，`finish` 返回预览。用 `Scope::check_plan` 预检整批，再按确认顺序逐项调用 `Scope::apply`。改名或移动的回执可作为反向移动的输入。调用方持有任务锁、提供根目录和占用信息、保存回执。每个文件单独执行，磁盘变更与外部数据库不构成原子事务。参见[无需主服务的磁盘测试](tests/core/disk/tests.rs)。
 
 ## ConnectRPC 与标准输入
 
@@ -45,7 +48,7 @@ mymedia-organizer link old.mkv Film.mkv
 
 | 方法 | 用途 |
 | --- | --- |
-| `Destinations` | 单次规划整批媒体的相对路径，不含扩展名。主服务按顺序关联源文件，复核路径、冲突与文件版本后执行。 |
+| `Destinations` | 单次规划整批媒体的相对路径，不含扩展名。主服务调度本地整理核心库复核路径、冲突与文件版本并执行。 |
 | `Compare` | 单次分析多组版本，返回候选索引、推荐原因、版本与轨道告警。服务无需知道本地文件 ID。 |
 | `Plan` | 根据字段展开一个模板，便于单独调试。 |
 | `Assess` | 根据 `kind` 和 `filesJson` 中的候选记录返回单组评估结果 `groupJson`。 |
