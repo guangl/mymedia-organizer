@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="用片名、年份和季集信息生成相对路径，比较多个版本的质量，在本地预览并创建硬链接。">
+  <title>媒体整理使用手册 · MyMedia</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+<header><div class="rail">
+  <a class="brand" href="#start"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="currentColor"/><path d="M6 9h8l3 3h10v13H6zM11 18h11M11 21h7" stroke="white" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>MyMedia <span>媒体整理</span></a>
+  <div class="links"><a href="openapi.json" download>OpenAPI ↓</a><a href="https://github.com/guangl/mymedia-organizer">GitHub ↗</a></div>
+</div></header>
+<div class="rail layout">
+<nav aria-label="文档目录">
+  <strong>使用指南</strong>
+  <a href="#start">概览</a>
+  <a href="#install">启动容器</a>
+  <a href="#local">命令行用法</a>
+  <strong>接口与示例</strong>
+  <a href="#api"><span class="verb post">POST</span> /v1/organizer</a>
+  <a href="#assess">比较两个版本</a>
+  <strong>维护</strong>
+  <a href="#errors">常见问题</a>
+  <a href="#release">发布与回退</a>
+  <a href="#source">开发与验证</a>
+</nav>
+<main>
+<section id="start">
+  <div class="eyebrow">命令行与 HTTP <span>/</span> v1.0.0</div>
+  <h1>媒体整理</h1>
+  <p class="lead">用片名、年份和季集信息生成相对路径，比较多个版本的质量，在本地预览并创建硬链接。</p>
+  <div class="actions"><a class="primary" href="#install">快速开始 <span>↓</span></a><a href="#api">查看请求示例 →</a></div>
+</section>
+<section id="install">
+  <h2>启动容器</h2>
+  <p>以下命令只将服务端口映射到本机。HTTP 接口没有内置鉴权，请勿直接对公网开放。只需处理本地文件时，可以跳到<a href="#local">命令行用法</a>。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>docker run --rm -d --name mymedia-organizer --cap-drop ALL \
+  -p 127.0.0.1:8792:8792 --read-only \
+  ghcr.io/guangl/mymedia-organizer:v1.0.0</code></pre></div>
+  <p>支持 Linux AMD64 和 ARM64。请在同一终端尝试下方请求。试用结束后运行 <code>docker stop mymedia-organizer</code>。</p>
+</section>
+<section id="local">
+  <h2>命令行用法</h2>
+  <p>安装稳定版 Rust，在源码仓库根目录执行安装命令。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>cargo install --locked --path .</code></pre></div>
+  <p>用已有的普通文件试跑。preview 返回目标路径和 linked=false。它不会创建文件，也不会预留目标名称。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>mymedia-organizer preview old.mkv Film.mkv</code></pre></div>
+  <p>确认目标不存在，再执行 <code>mymedia-organizer link old.mkv Film.mkv</code>。只能在同一目录内创建硬链接。两个名字指向同一份数据，修改内容会同时影响两者。</p>
+</section>
+<section id="api">
+  <h2><span class="verb post">POST</span> /v1/organizer</h2>
+  <p>将 JSON 发送到本机端口 8792。也可以无参数运行 <code>mymedia-organizer</code>，从标准输入读取相同的 JSON 对象。</p>
+  <dl>
+  <div><dt><code>action</code></dt><dd>plan 生成路径，assess 比较候选文件。两种操作都只返回 JSON。</dd></div>
+  <div><dt><code>template</code></dt><dd>plan 必填。包含 {title} 的相对路径，最多六层、200 字节。用 {flat} 前缀时不能包含目录。</dd></div>
+  <div><dt><code>fields</code></dt><dd>plan 必填。提供字符串 title，可选 year、season、episode、quality、group、tags、clean。缺失的可选字段展开为空串。</dd></div>
+</dl>
+  <div class="snippet"><div class="bar">cURL<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>curl --fail-with-body -sS http://127.0.0.1:8792/v1/organizer \
+  -H 'Content-Type: application/json' \
+  --data '{"action": "plan", "template": "{title}/{title} ({year})", "fields": {"title": "Film", "year": "2026"}}'</code></pre></div>
+  <h3>成功响应</h3>
+  <div class="snippet"><div class="bar">JSON<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>{
+  "path": "Film/Film (2026)"
+}</code></pre></div>
+  <p>返回相对路径，扩展名需要自行写入模板。字段值不会递归展开。每一级都必须是有效文件名，不能以点开头。</p>
+</section>
+<section id="assess">
+  <h2>比较两个版本</h2>
+  <p>两个文件时长相同，均无已知问题。将检测结果放入 info。此例仅有分辨率不同。</p>
+  <div class="snippet"><div class="bar">JSON<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>{
+  "action": "assess",
+  "kind": "movie",
+  "files": [
+    {
+      "id": "A",
+      "problem": "",
+      "info": {
+        "duration": 3600,
+        "width": 1280,
+        "height": 720
+      }
+    },
+    {
+      "id": "B",
+      "problem": "",
+      "info": {
+        "duration": 3600,
+        "width": 1920,
+        "height": 1080
+      }
+    }
+  ]
+}</code></pre></div>
+  <p>把这段 JSON 交给同一接口，会得到 <code>recommendation.id = B</code> 和 <code>reason = resolution</code>。时长差超过一秒、剪辑版本不同或得分相同，均可能没有推荐结果。标为 <code>exact</code> 的分组不参与推荐。请保留原件并人工核对。</p>
+</section>
+<section id="errors">
+  <h2>常见问题</h2>
+  <dl>
+  <div><dt><code>400</code></dt><dd>检查 JSON 语法，尤其是字符串内的引号和换行。</dd></div>
+  <div><dt><code>413</code></dt><dd>请求体过大。只提交接口要求的文本或探测记录。</dd></div>
+  <div><dt><code>415</code></dt><dd>设置 Content-Type 为 application/json。</dd></div>
+  <div><dt><code>422</code></dt><dd>检查字段类型、模板层数和文件名。year 也要写成字符串。</dd></div>
+</dl>
+  <p>更多排查步骤见<a href="https://github.com/guangl/mymedia-organizer/blob/main/SUPPORT.md">使用帮助</a>。请移除凭据、个人路径和私有内容。安全问题请通过<a href="https://github.com/guangl/mymedia-organizer/security/advisories/new">私密渠道报告</a>。</p>
+</section>
+<section id="release">
+  <h2>发布与回退</h2>
+  <p>正式版为 <a href="https://github.com/guangl/mymedia-organizer/releases/tag/v1.0.0">v1.0.0</a>。<a href="https://github.com/guangl/mymedia-organizer/pkgs/container/mymedia-organizer">GitHub Packages</a> 的 <code>latest</code> 标签跟随最新正式版。固定部署请使用版本标签，回退时改用先前已验证的版本。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>docker pull ghcr.io/guangl/mymedia-organizer:latest</code></pre></div>
+  <h3>离线安装</h3>
+  <p>在 Release 中下载对应架构的压缩包，先核对 SHA-256 摘要。以下示例适用于 Linux AMD64，ARM64 用户请将文件名中的 amd64 换成 arm64。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>sha256sum mymedia-organizer-1.0.0-linux-amd64.tar.gz
+docker load -i mymedia-organizer-1.0.0-linux-amd64.tar.gz</code></pre></div>
+  <p>将<a href="#install">启动命令</a>中的完整镜像地址替换为 <code>mymedia-organizer:v1.0.0</code>，保留所需的环境变量和端口映射。</p>
+</section>
+<section id="source">
+  <h2>开发与验证</h2>
+  <p>使用稳定版 Rust，从<a href="https://github.com/guangl/mymedia-organizer">源码仓库</a>根目录运行。在 <a href="https://github.com/guangl/mymedia-organizer/blob/main/CONTRIBUTING.md">贡献指南</a>中查看完整测试条件和覆盖率要求。</p>
+  <div class="snippet"><div class="bar">Shell<button class="copy" type="button">复制</button></div><pre tabindex="0"><code>cargo test --locked --workspace
+python3 tests/check_site.py
+node --check docs/site.js</code></pre></div>
+  <p>版本标签须与 Cargo.toml 一致。<a href="https://github.com/guangl/mymedia-organizer/actions/workflows/ci.yml">发布流程</a>验证代码、容器入口和两种架构的镜像，再上传离线包和多架构清单。正式版同步更新 Git 的 latest 分支。</p>
+</section>
+<footer><a href="https://github.com/guangl/mymedia-organizer/blob/main/LICENSE">Apache 2.0</a><a href="https://github.com/guangl/mymedia-organizer/blob/main/NOTICE">署名声明</a><a href="https://github.com/guangl/mymedia-organizer/blob/main/THIRD_PARTY.md">第三方依赖</a><a href="#start">回到顶部 ↑</a></footer>
+</main>
+</div>
+</body>
+</html>
