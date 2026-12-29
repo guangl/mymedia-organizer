@@ -63,19 +63,77 @@ pub fn verify_copy(src: &Path, before: Value, size: u64) -> Result<()> {
     }
     Ok(())
 }
-pub fn stage(src: &Path, dest: &Path) -> Result<NamedTempFile> {
+/// A partially prepared delivery can be dropped before it reaches publication.
+/// Keep the open file for the ownership check on every early return.
+pub struct StagedFile(Option<NamedTempFile>);
+
+impl StagedFile {
+    fn temp(&self) -> &NamedTempFile {
+        self.0.as_ref().expect("staging file already published")
+    }
+
+    pub fn path(&self) -> &Path {
+        self.temp().path()
+    }
+
+    pub fn as_file(&self) -> &File {
+        self.temp().as_file()
+    }
+
+    fn verify(&self, destination: &Path) -> Result<()> {
+        if self.path().parent() != destination.parent()
+            || linked_size(self.temp()).unwrap_or(0) == 0
+        {
+            return Err(CONFLICT);
+        }
+        Ok(())
+    }
+
+    fn install(mut self, destination: &Path, replace: bool) -> Result<File> {
+        self.verify(destination)?;
+        let file = self.0.take().unwrap();
+        let (result, reason) = if replace {
+            (file.persist(destination), IO)
+        } else {
+            (file.persist_noclobber(destination), CONFLICT)
+        };
+        result.map_err(|error| {
+            // Restore the guard even when the atomic rename fails.
+            self.0 = Some(error.file);
+            reason
+        })
+    }
+}
+
+fn linked_size(file: &NamedTempFile) -> Option<u64> {
+    let held = file.as_file().metadata().ok()?;
+    let entry = super::validation::regular(file.path()).ok()?;
+    ((held.dev(), held.ino()) == (entry.dev(), entry.ino())).then_some(held.len())
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        if let Some(file) = &mut self.0 {
+            // The path may have been reused while the descriptor was open.
+            // Our own empty, interrupted copies still need cleanup.
+            file.disable_cleanup(linked_size(file).is_none());
+        }
+    }
+}
+
+pub fn stage(src: &Path, dest: &Path) -> Result<StagedFile> {
     let before = identity(src)?;
     let parent = dest.parent().ok_or(IO)?;
     checked(parent)?;
     fs::create_dir_all(parent).map_err(io_error)?;
-    let mut file = temporary(dest)?;
+    let file = temporary(dest)?;
     let mut input = File::options().read(true).open(src).map_err(io_error)?;
-    let size = io::copy(&mut input, &mut file).map_err(io_error)?;
+    let size = io::copy(&mut input, &mut file.as_file()).map_err(io_error)?;
     verify_copy(src, before, size)?;
     sync_stage(&file)?;
     Ok(file)
 }
-pub fn sync_stage(file: &NamedTempFile) -> Result<()> {
+pub fn sync_stage(file: &StagedFile) -> Result<()> {
     file.as_file()
         .set_permissions(fs::Permissions::from_mode(0o644))
         .map_err(io_error)?;
@@ -85,12 +143,12 @@ pub fn replace(src: &Path, target: &Path, before: &Value, backup: &Path) -> Resu
     replace_staged(stage(src, target)?, target, before, backup)
 }
 pub fn replace_staged(
-    mut tmp: NamedTempFile,
+    tmp: StagedFile,
     target: &Path,
     before: &Value,
     backup: &Path,
 ) -> Result<Value> {
-    verify_stage(&mut tmp, target)?;
+    tmp.verify(target)?;
     if target.parent() != backup.parent() || &identity(target)? != before {
         return Err(CONFLICT);
     }
@@ -98,7 +156,7 @@ pub fn replace_staged(
     persist_replacement(tmp, target, before, backup)
 }
 fn persist_replacement(
-    tmp: NamedTempFile,
+    tmp: StagedFile,
     target: &Path,
     before: &Value,
     backup: &Path,
@@ -106,14 +164,16 @@ fn persist_replacement(
     if &identity(backup)? != before || &identity(target)? != before {
         return Err(CONFLICT);
     }
-    tmp.persist(target).map_err(|_| IO)?;
+    tmp.install(target, true)?;
     identity(target)
 }
 
-pub fn temporary(dest: &Path) -> Result<NamedTempFile> {
+pub fn temporary(dest: &Path) -> Result<StagedFile> {
     let parent = dest.parent().ok_or(IO)?;
     checked(parent)?;
-    NamedTempFile::new_in(parent).map_err(io_error)
+    Ok(StagedFile(Some(
+        NamedTempFile::new_in(parent).map_err(io_error)?,
+    )))
 }
 
 /// The host can also recover the receipt from its own journal on volumes
@@ -122,41 +182,25 @@ pub fn mark(file: &File, key: &str, stamp: &str) {
     let _ = fsetxattr(file, key, stamp.as_bytes(), XattrFlags::CREATE);
 }
 
-// Only publish the file we hold open and only in its staging directory.
-// If another process reused the name, even automatic temp cleanup is unsafe.
-fn verify_stage(file: &mut NamedTempFile, destination: &Path) -> Result<()> {
-    let stat = file.as_file().metadata().map_err(io_error)?;
-    if identity(file.path()) != Ok(metadata_identity(&stat)) {
-        file.disable_cleanup(true);
-        return Err(CONFLICT);
-    }
-    if file.path().parent() != destination.parent() {
-        return Err(CONFLICT);
-    }
-    Ok(())
-}
-
 /// Publish companions first. The watcher must never see the new video
 /// before its subtitles. A failed publish only removes our own new copies.
 pub fn publish(
-    mut tmp: NamedTempFile,
+    tmp: StagedFile,
     dest: &Path,
-    companions: Vec<(NamedTempFile, PathBuf)>,
+    companions: Vec<(StagedFile, PathBuf)>,
     upgrade: Option<(&Path, &Value)>,
 ) -> Result<Value> {
     checked(dest.parent().ok_or(IO)?)?;
     let mut installed = Vec::new();
     let result = (|| {
-        for (mut file, path) in companions {
-            verify_stage(&mut file, &path)?;
-            let file = file.persist_noclobber(&path).map_err(|_| CONFLICT)?;
+        for (file, path) in companions {
+            let file = file.install(&path, false)?;
             installed.push((path, file.metadata().map_err(io_error)?));
         }
         if let Some((backup, prior)) = upgrade {
             replace_staged(tmp, dest, prior, backup)
         } else {
-            verify_stage(&mut tmp, dest)?;
-            tmp.persist_noclobber(dest).map_err(|_| CONFLICT)?;
+            tmp.install(dest, false)?;
             identity(dest)
         }
     })();

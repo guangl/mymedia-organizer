@@ -1,3 +1,4 @@
+disk::delivery::tests::an_earlier_conflict_never_unlinks_an_unrelated_replacement
 disk::delivery::tests::cleanup_is_limited_to_regular_files_in_the_verified_manifest
 disk::delivery::tests::installs_companions_before_video_and_reverts_only_our_own_files
 disk::delivery::tests::replacement_and_restore_recheck_both_identities

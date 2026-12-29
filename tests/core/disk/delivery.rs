@@ -7,6 +7,34 @@ use std::{fs, os::unix::fs::symlink, path::Path};
 use tempfile::tempdir;
 
 #[test]
+fn an_earlier_conflict_never_unlinks_an_unrelated_replacement() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let dest = root.join("film.mkv");
+    let sub = root.join("film.srt");
+    fs::write(&sub, b"existing").unwrap();
+    let video = stage(&sub, &dest).unwrap();
+    let name = video.path().to_owned();
+    fs::remove_file(&name).unwrap();
+    fs::write(&name, b"someone else's file").unwrap();
+    let caption = stage(&sub, &sub).unwrap();
+    let caption_name = caption.path().to_owned();
+    assert_eq!(
+        publish(video, &dest, vec![(caption, sub.clone())], None),
+        Err(CONFLICT)
+    );
+    assert_eq!(fs::read(&name).unwrap(), b"someone else's file");
+    assert_eq!(fs::read(&sub).unwrap(), b"existing");
+    assert!(!dest.exists());
+    assert!(!caption_name.exists());
+
+    let empty = super::temporary(&dest).unwrap();
+    let empty_name = empty.path().to_owned();
+    assert_eq!(publish(empty, &dest, vec![], None), Err(CONFLICT));
+    assert!(!empty_name.exists());
+}
+
+#[test]
 fn installs_companions_before_video_and_reverts_only_our_own_files() {
     let dir = tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
