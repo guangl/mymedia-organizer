@@ -15,6 +15,7 @@ use std::{
 };
 use validation::{check, regular};
 
+pub mod delivery;
 mod planning;
 #[cfg(test)]
 #[path = "../../../tests/core/disk/tests.rs"]

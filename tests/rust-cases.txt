@@ -1,3 +1,6 @@
+disk::delivery::tests::cleanup_is_limited_to_regular_files_in_the_verified_manifest
+disk::delivery::tests::installs_companions_before_video_and_reverts_only_our_own_files
+disk::delivery::tests::replacement_and_restore_recheck_both_identities
 disk::tests::changed_destination_and_staging_traversal_leave_the_source_intact
 disk::tests::checks_destination_identity_and_every_component_before_publication
 disk::tests::copy_link_delete_and_extract_use_checked_directories_and_real_receipts

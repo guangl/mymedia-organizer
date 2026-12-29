@@ -1,4 +1,4 @@
-//! Plan a verified download in one pass. The host owns publication and rollback.
+//! Plan a verified download in one pass. The local disk executor publishes it.
 use crate::naming::{Release, Season, component, destination, directory, intake_template};
 use regex::Regex;
 use std::{
