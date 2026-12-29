@@ -5,6 +5,7 @@ use super::{
     compare_tracks,
     naming::{Release, destination},
 };
+use super::{duplicates, naming, scan_notice};
 use serde_json::json;
 use std::{env, fs, path::Path, process};
 #[test]
@@ -533,4 +534,201 @@ fn per_library_templates_distinguish_rename_from_organizing_into_folders() {
     let mut invalid = release();
     invalid.title = "../escape";
     assert!(super::naming::rename(invalid).is_err());
+}
+
+#[test]
+fn duplicate_flags_and_scan_messages_preserve_exclusions() {
+    for known in [false, true] {
+        for ignored in [false, true] {
+            assert_eq!(duplicates::exact(known, ignored), known && !ignored);
+            assert_eq!(duplicates::related(known, ignored), known && !ignored);
+            assert_eq!(duplicates::versions(true, known, ignored), known || ignored);
+            assert_eq!(
+                duplicates::sample(ignored, false, true, known, false),
+                !ignored && known
+            );
+        }
+    }
+    assert_eq!(scan_notice("failed", 1, false).unwrap().0, "扫描失败");
+    assert_eq!(scan_notice("completed", 3, true).unwrap().0, "部分扫描");
+    assert_eq!(
+        scan_notice("completed", 3, false).unwrap().1,
+        "扫描完成，共 3 个文件"
+    );
+    assert!(scan_notice("running", 0, true).is_none());
+}
+
+#[test]
+fn plans_private_movies_and_episodes_without_changing_parent() {
+    let item = |naming| Release {
+        original: "Film",
+        parent: None,
+        title: "Film",
+        season: "",
+        episode: "",
+        year: "",
+        quality: "",
+        naming,
+        tmdb_id: None,
+    };
+    assert_eq!(naming::rename(item("{title}")).unwrap(), Path::new("Film"));
+    assert_eq!(
+        naming::private_template(naming::VIDEO_DEFAULT),
+        "{title}/{title}{clean}"
+    );
+    assert_eq!(naming::intake_template("1"), "{title}");
+    assert_eq!(
+        naming::disambiguate("Film", "abcdefghi").unwrap(),
+        "Film.abcdefgh"
+    );
+    for (pattern, intake, preserve, expected) in [
+        (naming::VIDEO_DEFAULT, false, true, "raw"),
+        (naming::VIDEO_DEFAULT, false, false, "Film"),
+        (naming::intake_template(""), true, true, "raw"),
+        ("{title}", true, true, "Film/Film"),
+        ("{title}", true, false, "Film/Film"),
+    ] {
+        assert_eq!(
+            naming::library_destination(item(pattern), intake, preserve, |_| Some("raw".into()))
+                .unwrap(),
+            Path::new(expected)
+        );
+    }
+    let source = Path::new("/m/Show (2020)/Season 01/pilot.mkv");
+    let season = Season {
+        number: 1,
+        title: "Show",
+        year: "",
+    };
+    assert!(season.delivered("Show"));
+    assert!(season.delivered("Show (2020)"));
+    let mut private = item(naming::private_template("{title}"));
+    private.title = "ABC-123_[4K]";
+    private.original = "[example.test]@ABC-123_[4K]";
+    assert_eq!(
+        destination(private).unwrap(),
+        Path::new("ABC-123_[4K]/ABC-123_[4K]")
+    );
+    assert!(
+        Season {
+            title: "Show",
+            year: "2020",
+            number: 1
+        }
+        .delivered("Show (2020)")
+    );
+    for (same, reserved, expected) in [
+        (true, true, false),
+        (false, true, true),
+        (false, false, true),
+    ] {
+        assert_eq!(
+            naming::conflict(same, reserved, || {
+                assert!(!same && !reserved);
+                Ok(true)
+            })
+            .unwrap(),
+            expected
+        );
+    }
+    let mut missing = json!({"title":"","series":"Fallback","naming":"{title}"});
+    naming::prepare_file(&mut missing);
+    assert_eq!(missing["title"], "Fallback");
+    assert!(!season.delivered("Other (2020)"));
+    assert_eq!(season.existing(source, Path::new("/m")), source.parent());
+    assert!(season.existing(source, Path::new("/")).is_none());
+    assert!(
+        season
+            .existing(Path::new("/m/Show/S02/a"), Path::new("/m"))
+            .is_none()
+    );
+    assert!(matches!(
+        naming::destination_plan(true, "1", "3", source, None),
+        Ok(naming::Destination::Season(1, "pilot"))
+    ));
+    assert!(matches!(
+        naming::destination_plan(false, "", "", source, Some(source)),
+        Ok(naming::Destination::Planned(_))
+    ));
+    assert!(matches!(
+        naming::destination_plan(true, "", "", source, None),
+        Ok(naming::Destination::Default)
+    ));
+    for (intake, deleting, pattern, companions) in [
+        (true, true, "", true),
+        (false, true, "", false),
+        (false, false, "", false),
+        (false, false, naming::VIDEO_DEFAULT, true),
+    ] {
+        assert_eq!(naming::companions(intake, deleting, pattern), companions);
+        assert_eq!(
+            naming::needs_hint(pattern, intake, "1"),
+            !intake && naming::flat(pattern)
+        );
+    }
+    assert!(!naming::needs_hint(naming::VIDEO_DEFAULT, true, "1"));
+    assert!(!naming::needs_hint(naming::VIDEO_DEFAULT, false, ""));
+}
+
+#[test]
+fn auto_intake_requires_identified_unclaimed_titles() {
+    let mut a = naming::Arrival {
+        trigger: "cron",
+        kind: "series",
+        title: "Show",
+        episode: "",
+        path: "x",
+        problem: "",
+        has_rule: false,
+        shared: false,
+    };
+    assert!(!a.organize());
+    a.episode = "1";
+    assert!(a.organize());
+    a.has_rule = true;
+    assert!(!a.organize());
+    a.has_rule = false;
+    a.title = "";
+    assert!(!a.organize());
+    a.title = "Show";
+    a.problem = "damaged";
+    assert!(!a.organize());
+    for mut file in [
+        json!({"provider":"av","title":"raw"}),
+        json!({"library_provider":"av","title":"raw"}),
+    ] {
+        naming::prepare_file(&mut file);
+        assert_eq!(file["kind"], "av");
+    }
+    for (pattern, episode, title) in [
+        ("{title}", "2", "raw"),
+        ("{flat}{title}", "", "raw"),
+        ("{flat}{title}", "2", "Show"),
+    ] {
+        let mut file = json!({"kind":"anime","library_language":"en","series":"Show","episode":episode,"title":"raw","naming":pattern});
+        naming::prepare_file(&mut file);
+        assert_eq!(file["title"], title);
+    }
+}
+
+#[test]
+fn converts_text_subtitles_and_sanitizes_language_tags() {
+    for (lang, expected) in [
+        ("zh-Hans", "zh-Hans"),
+        ("", "und"),
+        ("zh/", "und"),
+        ("12345678901234567", "und"),
+    ] {
+        let tracks = [
+            json!({"kind":"video","codec":"h264"}),
+            json!({"kind":"subtitle","codec":"ass","language":lang}),
+            json!({"kind":"audio","codec":"aac","language":"en"}),
+        ];
+        let extract = |index| naming::attachment(&tracks, index, "id", |_| Some(("srt", "srt")));
+        assert!(extract(0).is_none());
+        assert!(!extract(2).unwrap().convert_text);
+        let track = extract(1).unwrap();
+        assert_eq!(track.suffix, format!("{expected}.id-s0.srt"));
+        assert!(track.convert_text);
+    }
 }

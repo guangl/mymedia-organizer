@@ -1,5 +1,7 @@
 use super::{chapter, identify};
 use std::path::Path;
+#[cfg(unix)]
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 #[test]
 fn parse_names() {
@@ -75,4 +77,43 @@ fn excludes_menus_and_unrelated_files_from_disc_order() {
     ] {
         assert!(chapter(Path::new(path)).is_none());
     }
+}
+
+#[test]
+fn preserves_titles_inside_brackets_and_ambiguous_folders() {
+    for raw in [
+        "[Film]",
+        "[Film] 01",
+        "[Film] S1E2",
+        "[Film] - preview",
+        "[Film] [1080p]",
+    ] {
+        assert_eq!(super::release_name(raw), raw);
+    }
+    assert_eq!(super::release_name("[字幕][字幕] Film"), "Film");
+    assert_eq!(super::release_name("[字幕][Film] S1E2"), "[Film] S1E2");
+    let parse = |path: &str| identify(Path::new(path), Path::new("/m"), "series");
+    assert_eq!(parse("/m/Film/BDMV/STREAM/00000.M2TS").0, "Film");
+    assert_eq!(parse("/m/Work 第2季 - 07.mkv").1, "2");
+    assert_eq!(parse("/m/Work S3 S1E2.mkv").1, "1");
+    assert_eq!(parse("/m/Show/Work S1E2.mkv").0, "Work");
+    assert_eq!(parse("/m/Group/Show/Season 1/Work S1E2.mkv").0, "Work");
+    assert_eq!(parse("/m/2024.mkv").0, "2024");
+    assert_eq!(parse("/m/1.Film.mkv").0, "1 Film");
+    assert_eq!(parse("/m/Film ／ Other.mkv").0, "Film");
+    assert_eq!(parse("/m/E01.mkv").0, "E01");
+    assert!(super::bluray_number("1.M2TS").is_none());
+    for name in ["VTS_1_2.VOB", "VTS_01_22.VOB", "VTS_00_1.VOB"] {
+        assert!(super::dvd_number(name).is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn tolerates_non_utf8_show_folders() {
+    let root = Path::new("/m");
+    let path = root
+        .join(OsStr::from_bytes(b"bad\xff"))
+        .join("Season 1/Show S1E01.mkv");
+    assert_eq!(identify(&path, root, "series").0, "Show");
 }

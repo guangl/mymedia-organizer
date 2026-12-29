@@ -152,6 +152,28 @@ fn directory(path: &Path) -> Result<fs::File> {
     Ok(dir)
 }
 
+fn check_device(dir: &fs::File, device: u64) -> Result<()> {
+    if dir.metadata().map_err(failed)?.dev() != device {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+fn check_stamp(source: &fs::File, stamp: &str) -> Result<()> {
+    if version(&source.metadata().map_err(failed)?) != stamp {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+fn published(dest: &Path, expected: &fs::Metadata) -> Result<fs::Metadata> {
+    let meta = regular(dest)?;
+    if !matches_original(expected, &meta) {
+        return Err(changed());
+    }
+    Ok(meta)
+}
+
 fn target_directory<T>(file: &File<T>, dest: &Path) -> Result<fs::File> {
     let (anchor, dev, ino) = file.destination_dir.as_ref().ok_or_else(changed)?;
     let mut dir = directory(anchor)?;
@@ -176,9 +198,7 @@ fn target_directory<T>(file: &File<T>, dest: &Path) -> Result<fs::File> {
         dir = openat(&dir, name, DIR, Mode::empty())
             .map_err(failed)?
             .into();
-        if dir.metadata().map_err(failed)?.dev() != *dev {
-            return Err(changed());
-        }
+        check_device(&dir, *dev)?;
     }
     Ok(dir)
 }
@@ -224,6 +244,16 @@ fn relocate(
     before: &fs::Metadata,
 ) -> Result<()> {
     renameat_with(dir, name, out, target, RenameFlags::NOREPLACE).map_err(failed)?;
+    verify_relocation(dir, name, out, target, before)
+}
+
+fn verify_relocation(
+    dir: &fs::File,
+    name: &OsStr,
+    out: &fs::File,
+    target: &OsStr,
+    before: &fs::Metadata,
+) -> Result<()> {
     if !read_at(out, target)
         .and_then(|f| f.metadata().map_err(failed))
         .is_ok_and(|m| matches_original(before, &m))
@@ -283,9 +313,7 @@ impl Scope<'_> {
         let parent = directory(file.path.parent().ok_or_else(changed)?)?;
         let name = file.path.file_name().ok_or_else(changed)?;
         let mut source = read_at(&parent, name)?;
-        if version(&source.metadata().map_err(failed)?) != file.stamp {
-            return Err(changed());
-        }
+        check_stamp(&source, &file.stamp)?;
         let mut result = file.clone();
         if let Some(dest) = &file.target {
             let dir = target_directory(file, dest)?;
@@ -315,11 +343,10 @@ impl Scope<'_> {
                     .map_err(failed)?
                     .into();
                     let copied = (|| {
-                        if std::io::copy(&mut source, &mut stream).map_err(failed)? != file.bytes
-                            || version(&source.metadata().map_err(failed)?) != file.stamp
-                        {
+                        if std::io::copy(&mut source, &mut stream).map_err(failed)? != file.bytes {
                             return Err(changed());
                         }
+                        check_stamp(&source, &file.stamp)?;
                         stream.sync_all().map_err(failed)?;
                         check(file, self)?;
                         renameat_with(tmp, "copy", &dir, target, RenameFlags::NOREPLACE)
@@ -341,10 +368,7 @@ impl Scope<'_> {
                 }
                 _ => return Err(changed()),
             };
-            let meta = regular(dest)?;
-            if !matches_original(&expected, &meta) {
-                return Err(changed());
-            }
+            let meta = published(dest, &expected)?;
             result.bytes = meta.len();
             result.allocated = Some(meta.blocks().saturating_mul(512));
             result.path = dest.clone();

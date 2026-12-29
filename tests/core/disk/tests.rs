@@ -2,7 +2,12 @@ use super::{
     Action, Batch, Destination, File, Scope, directory, relocate, rename, retire_caption,
     retire_delivery, validation::check_alias, verify_deleted,
 };
+use super::{
+    check_device, check_stamp, destination_dir, published, staged, target_directory,
+    verify_relocation,
+};
 use crate::naming::Release;
+use std::path::{Path, PathBuf};
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -353,4 +358,236 @@ fn only_vacated_delivery_directories_in_marked_roots_are_retired() {
     retire_delivery(&files, &roots, |_| true);
     assert!(!root.join("Show").exists());
     assert_eq!(fs::read(root.join("episode.mkv")).unwrap(), b"video");
+}
+
+#[test]
+fn rejects_changed_handles_and_preserves_failed_restore_evidence() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let dir = directory(&root).unwrap();
+    let path = root.join("movie");
+    fs::write(&path, "new arrival").unwrap();
+    let original = path.metadata().unwrap();
+    let stage = root.join("stage");
+    fs::write(&stage, "unrelated").unwrap();
+    assert!(check_stamp(&fs::File::open(&path).unwrap(), "old").is_err());
+    assert!(check_device(&dir, !original.dev()).is_err());
+    assert!(published(&stage, &original).is_err());
+    assert!(
+        verify_relocation(
+            &dir,
+            OsStr::new("movie"),
+            &dir,
+            OsStr::new("stage"),
+            &original
+        )
+        .unwrap_err()
+        .contains("恢复失败")
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"new arrival");
+    assert_eq!(fs::read(&stage).unwrap(), b"unrelated");
+    let stage_file = |stage: &str, keep: bool| {
+        staged(&dir, stage, |_| {
+            if keep {
+                fs::write(root.join(stage).join("data"), "original").unwrap();
+            }
+            Ok(())
+        })
+    };
+    assert!(stage_file("invalid", false).is_err());
+    assert!(stage_file(".mymedia-../bad", false).is_err());
+    stage_file(".mymedia-ok", false).unwrap();
+    let error = stage_file(".mymedia-keep", true).unwrap_err();
+    assert!(error.contains(".mymedia-keep"));
+    assert!(root.join(".mymedia-keep/data").is_file());
+    let mut file: File = File::preview(path.clone(), None, None).unwrap();
+    file.path = root.join("x".repeat(270));
+    assert!(verify_deleted(&[file]).unwrap_err().contains("无法核实"));
+}
+
+#[test]
+fn checks_destination_identity_and_every_component_before_publication() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let roots = [root.to_str().unwrap().to_owned()];
+    let scope = Scope::local(&roots);
+    let path = root.join("film");
+    fs::write(&path, "movie").unwrap();
+    assert!(!(scope.available)("relative"));
+    assert!(!(scope.available)(root.join("missing").to_str().unwrap()));
+    assert!(destination_dir(Path::new("/")).is_err());
+    assert!(destination_dir(&path.join("not-a-folder/file")).is_err());
+    assert!(super::validation::valid_mount(&root, &path, 1, 2));
+    assert!(!super::validation::valid_mount(&path, &root, 1, 2));
+    assert!(destination_dir(&path.join("other")).is_err());
+    let alias = root.join("alias");
+    symlink(&root, &alias).unwrap();
+    for bad in [&root, &alias.join("film")] {
+        assert!(File::<()>::preview(bad.clone(), None, None).is_err());
+    }
+    let dest = root.join("target");
+    let mut file: File = File::preview(path.clone(), Some(dest.clone()), None).unwrap();
+    assert!(
+        Scope::local(&["/absent".to_owned()])
+            .check_plan(Action::Move, std::slice::from_ref(&file))
+            .is_err()
+    );
+    // Simulate a mount appearing below the preview anchor. Only read metadata.
+    let mut mounted = file.clone();
+    mounted.target = Some(PathBuf::from("/dev/target"));
+    mounted.destination_dir = Some(destination_dir(Path::new("/target")).unwrap());
+    assert!(
+        Scope::local(&["/".to_owned()])
+            .check_plan(Action::Move, &[mounted])
+            .is_err()
+    );
+    let unavailable = Scope {
+        available: |_| false,
+        ..Scope::local(&roots)
+    };
+    assert!(
+        unavailable
+            .check_plan(Action::Move, std::slice::from_ref(&file))
+            .is_err()
+    );
+    let check = |file: &File| scope.check_plan(Action::Move, std::slice::from_ref(file));
+    assert!(
+        Scope::local(&[])
+            .check_plan(Action::Move, std::slice::from_ref(&file))
+            .is_err()
+    );
+    assert!(scope.apply(Action::Delete, &file, "", None).is_err());
+    assert!(target_directory(&file, &root.join("../x")).is_err());
+    assert!(target_directory(&file, &root.join("a".repeat(270)).join("x")).is_err());
+    file.destination_dir.as_mut().unwrap().2 += 1;
+    assert!(target_directory(&file, &dest).is_err());
+    file.destination_dir.as_mut().unwrap().0 = path.clone();
+    file.target = Some(path.join("other"));
+    assert!(check(&file).is_err());
+    file.destination_dir = Some(destination_dir(&dest).unwrap());
+    let foreign = tempdir().unwrap();
+    let elsewhere = foreign.path().canonicalize().unwrap().join("new");
+    let outside: File = File::preview(path.clone(), Some(elsewhere), None).unwrap();
+    assert!(check(&outside).is_err());
+    file.target = Some(PathBuf::from("/outside"));
+    assert!(check(&file).is_err());
+    file.target = Some(root.join("../outside"));
+    assert!(check(&file).is_err());
+    fs::create_dir(&dest).unwrap();
+    file.target = Some(dest.clone());
+    assert!(check(&file).is_err());
+    file.target = Some(dest.join("sub"));
+    check(&file).unwrap();
+    file.target = Some(root.join("a".repeat(270)));
+    assert!(check(&file).is_err());
+    file.target = None;
+    assert!(scope.apply(Action::Link, &file, "", None).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"movie");
+}
+
+#[test]
+fn planning_rejects_collisions_empty_previews_and_excessive_batches() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let source = root.join("film.mkv");
+    fs::write(&source, "movie").unwrap();
+    let single = || vec![source.clone()];
+    let batch = || Batch::<()>::default();
+    assert!(
+        batch()
+            .add(
+                &source,
+                None,
+                vec![source.clone(), source.clone()],
+                Destination::Delete
+            )
+            .is_err()
+    );
+    assert!(
+        batch()
+            .add(
+                &source,
+                None,
+                single(),
+                Destination::Organize(root.join("film"))
+            )
+            .unwrap()
+            .finish()
+            .is_err()
+    );
+    let other = root.join("other.mkv");
+    fs::write(&other, "movie").unwrap();
+    let plan = Destination::Organize(root.join("same"));
+    assert!(
+        batch()
+            .add(&source, None, single(), plan)
+            .unwrap()
+            .add(
+                &other,
+                None,
+                vec![other.clone()],
+                Destination::Organize(root.join("same"))
+            )
+            .is_err()
+    );
+    let files = batch()
+        .add(&source, None, single(), Destination::Delete)
+        .unwrap()
+        .finish()
+        .unwrap();
+    assert!(files[0].target.is_none());
+    let members = (0..=5000)
+        .map(|i| {
+            let member = root.join(format!("film.{i}"));
+            fs::hard_link(&source, &member).unwrap();
+            member
+        })
+        .collect();
+    assert!(
+        batch()
+            .add(&source, None, members, Destination::Delete)
+            .err()
+            .unwrap()
+            .contains("过多")
+    );
+}
+
+#[test]
+fn retires_only_ordinary_vacated_work_folders() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let roots = [root.to_str().unwrap().to_owned()];
+    let source = root.join("film");
+    fs::write(&source, "movie").unwrap();
+    let mut file: File = File::preview(source, None, None).unwrap();
+    let retire = |file: &File| retire_delivery(std::slice::from_ref(file), &roots, |_| true);
+    retire(&file);
+    file.item = Some("film".into());
+    file.path = PathBuf::from("/other");
+    retire(&file);
+    file.path = root.clone();
+    retire(&file);
+    for name in [
+        "Show/Other/film",
+        "Show/Season /film",
+        "Show/Season 02/film",
+        "Work/film",
+        ".hidden/film",
+    ] {
+        file.path = root.join(name);
+        retire(&file);
+    }
+    file.target = Some(root.join("new"));
+    retire(&file);
+    fs::create_dir(root.join("Work")).unwrap();
+    file.path = root.join("Work/film");
+    retire(&file);
+    assert!(!root.join("Work").exists());
+    file.path = root.join("missing/Work/film");
+    file.target = Some(root.join("missing/film"));
+    retire_delivery(
+        &[file],
+        &[root.join("missing").to_str().unwrap().to_owned()],
+        |_| true,
+    );
 }

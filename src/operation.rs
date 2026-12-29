@@ -63,10 +63,8 @@ pub fn local(args: &[String]) -> Result<Value, Box<dyn Error>> {
         "rename" => {
             // Resolve the parent only. Never dereference a symlink in place of the source.
             let absolute = std::path::absolute(path)?;
-            let parent = absolute
-                .parent()
-                .ok_or("missing directory")?
-                .canonicalize()?;
+            let directory = absolute.parent().ok_or("missing directory")?;
+            let parent = fs::canonicalize(directory)?;
             let source = parent.join(absolute.file_name().ok_or("missing filename")?);
             let receipt = disk::rename(&source, name)?;
             return Ok(json!({"target":receipt.path,"renamed":true}));

@@ -235,7 +235,8 @@ pub fn default_intake(pattern: &str) -> bool {
 }
 
 pub fn private_template(pattern: &str) -> &str {
-    if default_intake(pattern) {
+    // Legacy libraries use {title}. Keep the sanitized private stem in both layouts.
+    if default_intake(pattern) || pattern == "{title}" {
         "{title}/{title}{clean}"
     } else {
         pattern

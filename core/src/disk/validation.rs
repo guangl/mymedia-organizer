@@ -40,6 +40,11 @@ impl Scope<'_> {
     }
 }
 
+// Ancestors above the preview anchor may live on another filesystem.
+pub(super) fn valid_mount(dir: &Path, anchor: &Path, current: u64, expected: u64) -> bool {
+    !dir.starts_with(anchor) || current == expected
+}
+
 pub(super) fn check<T>(file: &File<T>, scope: &Scope<'_>) -> Result<fs::Metadata> {
     let roots = scope.roots;
     let protected = scope.protected;
@@ -76,10 +81,8 @@ pub(super) fn check<T>(file: &File<T>, scope: &Scope<'_>) -> Result<fs::Metadata
             };
             dir.push(name);
             match dir.symlink_metadata() {
-                Ok(m)
-                    if m.is_dir()
-                        && dir != *dest
-                        && (!dir.starts_with(anchor) || m.dev() == *dev) => {}
+                Ok(m) if m.is_dir() && dir != *dest && valid_mount(&dir, anchor, m.dev(), *dev) => {
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 _ => return Err(invalid("目标已存在或路径异常")),
             }

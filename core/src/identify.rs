@@ -142,8 +142,7 @@ pub fn identify(path: &Path, root: &Path, kind: &str) -> (String, String, String
     title = clean
         .char_indices()
         .map(|(i, ch)| match ch {
-            '.' if i > 0
-                && bytes[i - 1].is_ascii_digit()
+            '.' if bytes[..i].last().is_some_and(u8::is_ascii_digit)
                 && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) =>
             {
                 '.'
