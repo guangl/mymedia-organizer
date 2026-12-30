@@ -1,6 +1,8 @@
 //! Local publication of verified media. The host supplies the authorized
 //! paths, immutable file identities and upgrade decision, never a database.
-use rustix::fs::{AtFlags, CWD, Mode, OFlags, XattrFlags, fsetxattr, openat, unlinkat};
+use rustix::fs::{
+    Access, AtFlags, CWD, Mode, OFlags, XattrFlags, accessat, fsetxattr, openat, unlinkat,
+};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -122,6 +124,12 @@ impl Drop for StagedFile {
 }
 
 pub fn stage(src: &Path, dest: &Path) -> Result<StagedFile> {
+    let file = copy_stage(src, dest)?;
+    sync_stage(&file)?;
+    Ok(file)
+}
+
+fn copy_stage(src: &Path, dest: &Path) -> Result<StagedFile> {
     let before = identity(src)?;
     let parent = dest.parent().ok_or(IO)?;
     checked(parent)?;
@@ -130,7 +138,6 @@ pub fn stage(src: &Path, dest: &Path) -> Result<StagedFile> {
     let mut input = File::options().read(true).open(src).map_err(io_error)?;
     let size = io::copy(&mut input, &mut file.as_file()).map_err(io_error)?;
     verify_copy(src, before, size)?;
-    sync_stage(&file)?;
     Ok(file)
 }
 pub fn sync_stage(file: &StagedFile) -> Result<()> {
@@ -142,6 +149,67 @@ pub fn sync_stage(file: &StagedFile) -> Result<()> {
 pub fn replace(src: &Path, target: &Path, before: &Value, backup: &Path) -> Result<Value> {
     replace_staged(stage(src, target)?, target, before, backup)
 }
+/// Prepare the potentially expensive copy before taking the publication lock.
+/// Linux protected_hardlinks can prohibit linking a readable foreign file.
+pub struct UpgradeBackup {
+    original: Value,
+    copy: Option<StagedFile>,
+}
+
+impl UpgradeBackup {
+    pub fn prepare(target: &Path, before: &Value) -> Result<Self> {
+        let writable = accessat(CWD, target, Access::WRITE_OK, AtFlags::empty()).is_ok();
+        Self::prepare_with(target, before, writable)
+    }
+
+    fn prepare_with(target: &Path, before: &Value, writable: bool) -> Result<Self> {
+        if &identity(target)? != before {
+            return Err(CONFLICT);
+        }
+        let copy = if writable {
+            None
+        } else {
+            let file = copy_stage(target, target)?;
+            // A copy must not expose a private original through broader permissions.
+            let permissions = regular(target)?.permissions().mode() & 0o600;
+            file.as_file()
+                .set_permissions(fs::Permissions::from_mode(permissions | 0o400))
+                .map_err(io_error)?;
+            file.as_file().sync_all().map_err(io_error)?;
+            if &identity(target)? != before {
+                return Err(CONFLICT);
+            }
+            Some(file)
+        };
+        Ok(Self {
+            original: before.clone(),
+            copy,
+        })
+    }
+
+    /// Return both identities. A copied rollback file has its own inode.
+    pub fn install(self, tmp: StagedFile, target: &Path, backup: &Path) -> Result<(Value, Value)> {
+        let before = self.original;
+        let Some(copy) = self.copy else {
+            return replace_staged(tmp, target, &before, backup).map(|new| (new, before));
+        };
+        tmp.verify(target)?;
+        if target.parent() != backup.parent() || identity(target)? != before {
+            return Err(CONFLICT);
+        }
+        let saved = identity(copy.path())?;
+        if saved[2] != before[2] {
+            return Err(CONFLICT);
+        }
+        copy.install(backup, false)?;
+        if identity(backup)? != saved || identity(target)? != before {
+            return Err(CONFLICT);
+        }
+        tmp.install(target, true)?;
+        Ok((identity(target)?, saved))
+    }
+}
+
 pub fn replace_staged(
     tmp: StagedFile,
     target: &Path,

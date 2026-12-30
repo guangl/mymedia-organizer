@@ -1,6 +1,6 @@
 use super::{
-    CONFLICT, UNSAFE, checked, identity, mark, persist_replacement, publish, purge, replace,
-    restore, stage, verify_copy,
+    CONFLICT, UNSAFE, UpgradeBackup, checked, identity, mark, persist_replacement, publish, purge,
+    replace, restore, stage, verify_copy,
 };
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, path::Path};
@@ -157,4 +157,32 @@ fn cleanup_is_limited_to_regular_files_in_the_verified_manifest() {
     )
     .unwrap();
     assert!(!base.exists());
+}
+
+#[test]
+fn read_only_backup_keeps_its_own_identity_and_never_overwrites() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let target = root.join("film");
+    let backup = root.join("backup");
+    let src = root.join("new");
+    fs::write(&target, "original").unwrap();
+    fs::write(&src, "replacement").unwrap();
+    let prior = identity(&target).unwrap();
+    let prepare = || UpgradeBackup::prepare_with(&target, &prior, false).unwrap();
+    let install = |b: UpgradeBackup| b.install(stage(&src, &target).unwrap(), &target, &backup);
+    fs::write(&backup, "foreign").unwrap();
+    assert_eq!(install(prepare()), Err(CONFLICT));
+    assert_eq!(fs::read(&backup).unwrap(), b"foreign");
+    fs::remove_file(&backup).unwrap();
+    let (new, saved) = install(prepare()).unwrap();
+    assert_ne!(saved, prior);
+    assert_eq!(identity(&backup).unwrap(), saved);
+    assert_eq!(fs::read(&target).unwrap(), b"replacement");
+    restore(&backup, &target, &saved, &new).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"original");
+    let b = UpgradeBackup::prepare_with(&target, &saved, false).unwrap();
+    fs::write(&target, "changed").unwrap();
+    assert_eq!(install(b), Err(CONFLICT));
+    assert!(!backup.exists());
 }
