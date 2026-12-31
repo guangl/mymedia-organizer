@@ -160,6 +160,31 @@ fn cleanup_is_limited_to_regular_files_in_the_verified_manifest() {
 }
 
 #[test]
+fn writable_upgrade_links_the_original_and_rejects_stale_input() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let target = root.join("film");
+    let backup = root.join("backup");
+    let src = root.join("new");
+    fs::write(&target, "original").unwrap();
+    fs::write(&src, "replacement").unwrap();
+    let prior = identity(&target).unwrap();
+    assert!(matches!(
+        UpgradeBackup::prepare(&target, &Value::Null),
+        Err(CONFLICT)
+    ));
+    let prepared = UpgradeBackup::prepare(&target, &prior).unwrap();
+    let (new, saved) = prepared
+        .install(stage(&src, &target).unwrap(), &target, &backup)
+        .unwrap();
+    assert_eq!(saved, prior);
+    assert_eq!(identity(&backup).unwrap(), prior);
+    assert_eq!(fs::read(&target).unwrap(), b"replacement");
+    restore(&backup, &target, &saved, &new).unwrap();
+    assert_eq!(identity(&target).unwrap(), prior);
+}
+
+#[test]
 fn read_only_backup_keeps_its_own_identity_and_never_overwrites() {
     let dir = tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -171,6 +196,17 @@ fn read_only_backup_keeps_its_own_identity_and_never_overwrites() {
     let prior = identity(&target).unwrap();
     let prepare = || UpgradeBackup::prepare_with(&target, &prior, false).unwrap();
     let install = |b: UpgradeBackup| b.install(stage(&src, &target).unwrap(), &target, &backup);
+    let other = root.join("other/backup");
+    assert_eq!(
+        prepare().install(stage(&src, &target).unwrap(), &target, &other),
+        Err(CONFLICT)
+    );
+    let damaged = prepare();
+    let path = damaged.copy.as_ref().unwrap().path().to_owned();
+    fs::write(&path, "short").unwrap();
+    assert_eq!(install(damaged), Err(CONFLICT));
+    assert!(!path.exists() && !backup.exists());
+    assert_eq!(identity(&target).unwrap(), prior);
     fs::write(&backup, "foreign").unwrap();
     assert_eq!(install(prepare()), Err(CONFLICT));
     assert_eq!(fs::read(&backup).unwrap(), b"foreign");

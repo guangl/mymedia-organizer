@@ -1,7 +1,9 @@
 disk::delivery::tests::an_earlier_conflict_never_unlinks_an_unrelated_replacement
 disk::delivery::tests::cleanup_is_limited_to_regular_files_in_the_verified_manifest
 disk::delivery::tests::installs_companions_before_video_and_reverts_only_our_own_files
+disk::delivery::tests::read_only_backup_keeps_its_own_identity_and_never_overwrites
 disk::delivery::tests::replacement_and_restore_recheck_both_identities
+disk::delivery::tests::writable_upgrade_links_the_original_and_rejects_stale_input
 disk::tests::changed_destination_and_staging_traversal_leave_the_source_intact
 disk::tests::checks_destination_identity_and_every_component_before_publication
 disk::tests::copy_link_delete_and_extract_use_checked_directories_and_real_receipts

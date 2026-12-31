@@ -51,6 +51,12 @@ pub fn regular(p: &Path) -> Result<fs::Metadata> {
 pub fn identity(p: &Path) -> Result<Value> {
     regular(p).map(|m| metadata_identity(&m))
 }
+fn verify_identity(path: &Path, expected: &Value) -> Result<()> {
+    if &identity(path)? != expected {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
 pub fn metadata_identity(m: &fs::Metadata) -> Value {
     json!([
         m.dev(),
@@ -163,9 +169,7 @@ impl UpgradeBackup {
     }
 
     fn prepare_with(target: &Path, before: &Value, writable: bool) -> Result<Self> {
-        if &identity(target)? != before {
-            return Err(CONFLICT);
-        }
+        verify_identity(target, before)?;
         let copy = if writable {
             None
         } else {
@@ -176,9 +180,7 @@ impl UpgradeBackup {
                 .set_permissions(fs::Permissions::from_mode(permissions | 0o400))
                 .map_err(io_error)?;
             file.as_file().sync_all().map_err(io_error)?;
-            if &identity(target)? != before {
-                return Err(CONFLICT);
-            }
+            verify_identity(target, before)?;
             Some(file)
         };
         Ok(Self {
@@ -202,9 +204,8 @@ impl UpgradeBackup {
             return Err(CONFLICT);
         }
         copy.install(backup, false)?;
-        if identity(backup)? != saved || identity(target)? != before {
-            return Err(CONFLICT);
-        }
+        verify_identity(backup, &saved)?;
+        verify_identity(target, &before)?;
         tmp.install(target, true)?;
         Ok((identity(target)?, saved))
     }
